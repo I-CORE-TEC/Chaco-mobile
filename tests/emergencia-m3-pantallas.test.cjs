@@ -768,3 +768,24 @@ test('Recibir (Atrás): avisa al padre solo cuando hay algo cargado sin mandar (
     assert.equal(ui.cambios.at(-1), true, 'la foto del remito sin mandar cuenta');
   } finally { await ui.close(); }
 });
+
+test('Recibir: el radio de «¿En qué edificio?» dibuja el punto relleno solo en el elegido, sin depender de la fuente de íconos (#1437)', async () => {
+  const entrega = {...ENTREGA, requiere_edificio: true, edificios: [{id: 3, nombre: 'Edificio Alfa'}, {id: 4, nombre: 'Edificio Beta'}]};
+  const ui = await montarRecibir(ok(), {entrega});
+  try {
+    const radio = nombre => ui.pressables().find(n => n.props.accessibilityRole === 'radio' && n.props.accessibilityLabel === nombre);
+    const puntos = nombre => radio(nombre).findAll(n => n.props.testID === 'radio-punto');
+    assert.ok(radio('Edificio Alfa') && radio('Edificio Beta'), 'hay un radio por edificio');
+    assert.deepEqual([puntos('Edificio Alfa').length, puntos('Edificio Beta').length], [0, 0], 'sin elegir no hay punto');
+    assert.equal(ui.tree.root.findAllByType('Ionicons').filter(i => String(i.props.name).startsWith('radio-button')).length, 0, 'no usa el glifo de la fuente');
+    await ui.press('Edificio Beta');
+    assert.equal(puntos('Edificio Beta').length, 1, 'el elegido muestra el punto');
+    assert.equal(puntos('Edificio Alfa').length, 0, 'el otro queda vacío');
+    const estilo = Object.assign({}, ...[].concat(puntos('Edificio Beta')[0].props.style).flat());
+    assert.ok(estilo.backgroundColor, 'el punto va relleno con el color primario');
+    assert.equal(radio('Edificio Beta').props.accessibilityState.checked, true);
+    assert.equal(radio('Edificio Alfa').props.accessibilityState.checked, false);
+    await ui.press('Edificio Alfa');
+    assert.deepEqual([puntos('Edificio Alfa').length, puntos('Edificio Beta').length], [1, 0], 'al cambiar, el punto se mueve');
+  } finally { await ui.close(); }
+});
