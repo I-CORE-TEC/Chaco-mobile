@@ -7,6 +7,17 @@ const files = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry 
   return entry.isDirectory() ? files(name) : [name];
 });
 let html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+// The Expo template declares lang="en"; Chrome then offers to translate (and translates names).
+// Declare Spanish and opt out of automatic translation, whatever other attributes <html> carries.
+html = html.replace(/<html\b([^>]*)>/i, (_tag, attrs) => {
+  const rest = attrs.replace(/\s+(lang|translate)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/\s*\/$/, '');
+  return `<html lang="es" translate="no"${rest}>`;
+});
+html = html.replace('</head>', '<meta name="google" content="notranslate" /></head>');
+if (!/<html\b[^>]*\blang="es"/i.test(html) || !/<html\b[^>]*\btranslate="no"/i.test(html)
+  || !/<meta name="google" content="notranslate"/.test(html)) {
+  throw new Error('build-pwa: index.html must declare lang="es", translate="no" and the notranslate meta');
+}
 // Keep the layout inside the available screen when the on-screen keyboard opens.
 // The field app keeps a fixed scale; scrolling is still available on both axes.
 html = html.replace(/(<meta name="viewport" content=")[^"]*("\s*\/?>)/,
