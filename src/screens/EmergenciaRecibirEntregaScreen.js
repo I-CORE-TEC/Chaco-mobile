@@ -419,8 +419,10 @@ export default function EmergenciaRecibirEntregaScreen({ entrega, dispositivoId 
               <Pressable key={String(edificio.id)} accessibilityRole="radio" accessibilityLabel={edificio.nombre}
                 accessibilityState={{ selected: elegido, checked: elegido, disabled: bloqueada }} disabled={bloqueada} onPress={() => elegirEdificio(edificio.id)}
                 style={[styles.opcionEdificio, { borderColor: elegido ? theme.colors.primary : theme.colors.border }]}>
-                <Ionicons name={elegido ? 'radio-button-on' : 'radio-button-off'} size={22}
-                  color={elegido ? theme.colors.primary : theme.colors.textSoft} accessible={false} importantForAccessibility="no" />
+                <View accessible={false} importantForAccessibility="no"
+                  style={[styles.radio, { borderColor: elegido ? theme.colors.primary : theme.colors.textSoft }]}>
+                  {elegido ? <View testID="radio-punto" style={[styles.radioPunto, { backgroundColor: theme.colors.primary }]} /> : null}
+                </View>
                 <Text style={[styles.flex, styles.texto, { color: theme.colors.text, fontFamily: elegido ? typography.bold : typography.medium }]}>{edificio.nombre}</Text>
               </Pressable>
             );
@@ -523,6 +525,8 @@ const styles = StyleSheet.create({
   aviso: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: radii.lg, padding: 10 },
   insignia: { alignSelf: 'flex-start', borderWidth: 1, borderRadius: radii.full, paddingHorizontal: 10, paddingVertical: 3 },
   opcionEdificio: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, borderWidth: 1, borderRadius: radii.lg, paddingHorizontal: 12 },
+  radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  radioPunto: { width: 10, height: 10, borderRadius: 5 },
   foto: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: radii.lg, padding: 8 },
   miniatura: { width: 64, height: 64, borderRadius: radii.md },
 });
