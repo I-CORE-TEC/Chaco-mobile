@@ -175,8 +175,28 @@ export const normalizarSaldo = (payload) => {
   };
 };
 
-// «18 unidades» / «18». La unidad es la del insumo.
-export const textoCantidad = (cantidad, unidadTexto = '') => `${numero(cantidad)}${unidadTexto ? ` ${unidadTexto}` : ''}`;
+// «18 · unidad» / «18». La unidad es la del insumo. El punto medio separa la cantidad de la unidad: una unidad
+// numérica («10») pegada a la cantidad se leía como un solo número («12 10» → 1210) (#1438).
+export const textoCantidad = (cantidad, unidadTexto = '') => `${numero(cantidad)}${unidadTexto ? ` · ${unidadTexto}` : ''}`;
+
+// Renglones por insumo que entran en el aviso de confirmación (un toast sin desplazamiento): el resto se resume.
+export const MAX_RENGLONES_AVISO = 5;
+
+// «• 2 Colchón (unidad)» por línea armada (`armarLineas`), con el nombre y la unidad del insumo. Es lo que se manda:
+// el aviso no puede mostrar otra cosa (#1434). Con más de MAX_RENGLONES_AVISO, las primeras y «y X insumos más».
+export const textoLineas = (lineas, insumos = []) => {
+  const lista_ = lista(lineas);
+  const renglon = (linea) => {
+    const insumo = lista(insumos).find((i) => String(i.item_id) === String(linea.item_id));
+    const nombre = texto(insumo?.nombre) || `Insumo ${linea.item_id}`;
+    const u = texto(insumo?.unidad);
+    return `• ${numero(linea.cantidad)} ${nombre}${u ? ` (${u})` : ''}`;
+  };
+  const visibles = lista_.slice(0, MAX_RENGLONES_AVISO).map(renglon);
+  const resto = lista_.length - visibles.length;
+  if (resto > 0) visibles.push(`y ${resto} ${resto === 1 ? 'insumo' : 'insumos'} más`);
+  return visibles.join('\n');
+};
 
 // ---- Libro de movimientos ----
 // El libro viene de a 50, del más nuevo al más viejo, y se pagina por `cursor` (el `siguiente` de la
@@ -440,7 +460,19 @@ export const validarCantidades = (cantidades = {}, insumos = []) => {
 export const hayErrores = (errores) => Object.keys(errores || {}).some((clave) => (clave === 'cantidades'
   ? Object.keys(errores.cantidades || {}).length > 0 : !!errores[clave]));
 
-export const dniValido = (valor) => /^\d{6,9}$/.test(String(valor ?? '').replace(/[.\s]/g, ''));
+export const dniLimpio = (valor) => String(valor ?? '').replace(/[.\s]/g, '');
+export const dniValido = (valor) => /^\d{6,9}$/.test(dniLimpio(valor));
+
+// «Entregar a una persona» busca sola al completar el DNI (#1435): con 8 números enseguida; con 7, tras una pausa de
+// escritura (puede faltar un dígito); con menos, nunca (un DNI parcial permitiría recorrer el padrón). Devuelve
+// 'ya', 'pausa' o null.
+export const PAUSA_BUSQUEDA_DNI_MS = 800;
+export const momentoBusquedaDni = (valor) => {
+  const limpio = dniLimpio(valor);
+  if (!/^\d+$/.test(limpio)) return null;
+  if (limpio.length === 8) return 'ya';
+  return limpio.length === 7 ? 'pausa' : null;
+};
 export const validarEntrega = ({ dni, cantidades, insumos, pideSexo, sexo, pideNombre, nombre, apellido }) => {
   const errores = validarCantidades(cantidades, insumos);
   if (!dniValido(dni)) errores.dni = 'Ingresá el DNI de la persona (solo números).';

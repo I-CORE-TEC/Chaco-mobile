@@ -8,7 +8,7 @@ import { useToast } from '../context/ToastContext';
 import useCargaStock from '../hooks/useCargaStock';
 import useEnvioStock from '../hooks/useEnvioStock';
 import {
-  ORIGENES_INGRESO, ORIGEN_CON_DETALLE, armarIngreso, armarLineas, getSaldo, hayErrores, postIngreso, validarIngreso,
+  ORIGENES_INGRESO, ORIGEN_CON_DETALLE, armarIngreso, armarLineas, getSaldo, hayErrores, postIngreso, textoLineas, validarIngreso,
 } from '../services/stockApi';
 import { keyboardDismissModeFor } from '../utils/teclado';
 
@@ -54,7 +54,7 @@ export default function StockIngresoScreen({ dispositivoId, edificioId, onListo,
     setIntentado(true);
     if (hayErrores(validarIngreso(datos))) return;
     const lineas = armarLineas(cantidades, insumos);
-    showAlert('Ingresar stock', `Se suman ${lineas.length} ${lineas.length === 1 ? 'insumo' : 'insumos'} al stock de este edificio. No se puede deshacer desde la app.`, [
+    showAlert('Ingresar stock', `Se suman al stock de este edificio:\n${textoLineas(lineas, insumos)}\nNo se puede deshacer desde la app.`, [
       { text: 'Revisar', style: 'cancel' },
       { text: 'Ingresar', onPress: mandar },
     ]);

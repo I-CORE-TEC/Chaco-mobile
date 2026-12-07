@@ -62,7 +62,10 @@ test('getPares y getSaldo piden las URLs del contrato y normalizan', async () =>
   assert.equal(s.textoInsumosConSaldo(4), '4 insumos con saldo');
   assert.equal(s.textoInsumosConSaldo(1), '1 insumo con saldo');
   assert.equal(s.textoInsumosConSaldo(0), 'Sin saldo');
-  assert.equal(s.textoCantidad(18, 'unidad'), '18 unidad');
+  assert.equal(s.textoCantidad(18, 'unidad'), '18 · unidad');
+  assert.equal(s.textoCantidad(12, '10'), '12 · 10', 'una unidad numérica se lee separada de la cantidad (#1438)');
+  assert.equal(s.textoCantidad(12, ''), '12', 'sin unidad, solo el número');
+  assert.equal(s.textoCantidad(12), '12');
 });
 
 test('movimientos: query con tipo, item y cursor solo si vienen, y el cursor se escapa', async () => {
