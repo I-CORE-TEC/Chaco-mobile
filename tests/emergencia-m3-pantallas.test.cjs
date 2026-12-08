@@ -101,6 +101,7 @@ async function entorno(rutas) {
     '../components/FormInput': {__esModule: true, default: native.TextInput},
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
     '../utils/emergencia': runtime.load('../utils/emergencia'),
+    '../utils/cantidad': runtime.load('../utils/cantidad'),
     '../utils/dates': runtime.dates,
     '../services/emergenciaApi': runtime.load('./emergenciaApi'),
     '../services/emergenciaKits': kits,
@@ -277,7 +278,7 @@ test('Recibir: precarga lo enviado, sin diferencias manda el multipart exacto de
     assert.equal(ui.input('Cantidad recibida de Colchón').props.value, '10');
     assert.equal(ui.input('Cantidad recibida de Kit alimentario').props.value, '3');
     assert.equal(ui.input('Cantidad recibida de Colchón').props.keyboardType, 'number-pad');
-    assert.ok(ui.labels().includes('Enviado: 10 unidad'));
+    assert.ok(ui.labels().includes('Enviado: 10 · unidad'));
     assert.ok(ui.labels().includes('Coincide con lo enviado.'));
     assert.equal(fondoDe(ui.tree, 'Coincide con lo enviado.'), '#ECFDF5');
     await ui.sacarRemito();

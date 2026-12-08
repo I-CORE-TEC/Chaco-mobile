@@ -132,6 +132,7 @@ async function entorno(rutas) {
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
     '../utils/dni': runtime.load('../utils/dni'),
     '../utils/emergencia': runtime.load('../utils/emergencia'),
+    '../utils/cantidad': runtime.load('../utils/cantidad'),
     '../services/emergenciaLlegadas': llegadas,
     '../services/emergenciaApi': runtime.load('./emergenciaApi'),
     '../services/identityLookup': runtime.load('./identityLookup'),

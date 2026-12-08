@@ -327,7 +327,7 @@ test('Entregar: SALDO_INSUFICIENTE muestra los saldos de ahora y no pierde lo ca
 
     await ui.confirmar('Entregar');
     assert.match(ui.alerts[0][1], /30111222/);
-    assert.match(ui.alerts[0][1], /• 2 Colchón \(unidad\)\n• 1 Frazada \(unidad\)/, '#1434: el aviso dice qué se entrega y cuánto, un insumo por renglón');
+    assert.match(ui.alerts[0][1], /• Colchón: 2 · unidad\n• Frazada: 1 · unidad/, '#1434: el aviso dice qué se entrega y cuánto, un insumo por renglón');
     assert.doesNotMatch(ui.alerts[0][1], /\d insumos?\b/, '#1434: no cuenta líneas');
     assert.ok(ui.hay('No alcanza el stock de: Colchón'));
     assert.ok(ui.hay('Ahora hay: 1 · unidad'), 'los saldos de ahora');
@@ -368,12 +368,12 @@ test('Entregar: SALDO_INSUFICIENTE muestra los saldos de ahora y no pierde lo ca
   } finally { await ui.close(); }
 });
 
-test('textoLineas (#1434): «N nombre (unidad)» por renglón, de las mismas líneas que se mandan; con muchas, las primeras y «y X más»', async () => {
+test('textoLineas (#1434): «• nombre: N · unidad» por renglón, de las mismas líneas que se mandan; con muchas, las primeras y «y X más»', async () => {
   const {s} = await preparar();
   const insumos = [1, 2, 3, 4, 5, 6, 7].map(i => ({item_id: i, nombre: 'Insumo ' + i, unidad: i === 2 ? '' : 'unidad'}));
-  assert.equal(s.textoLineas([{item_id: 1, cantidad: 2}], insumos), '• 2 Insumo 1 (unidad)');
-  assert.equal(s.textoLineas([{item_id: 1, cantidad: 2}, {item_id: 2, cantidad: 3}], insumos), '• 2 Insumo 1 (unidad)\n• 3 Insumo 2', 'sin unidad no queda «()»');
-  assert.equal(s.textoLineas([{item_id: 99, cantidad: 1}], insumos), '• 1 Insumo 99');
+  assert.equal(s.textoLineas([{item_id: 1, cantidad: 2}], insumos), '• Insumo 1: 2 · unidad');
+  assert.equal(s.textoLineas([{item_id: 1, cantidad: 2}, {item_id: 2, cantidad: 3}], insumos), '• Insumo 1: 2 · unidad\n• Insumo 2: 3', 'sin unidad, solo el número');
+  assert.equal(s.textoLineas([{item_id: 99, cantidad: 1}], insumos), '• Insumo 99: 1');
   const seis = insumos.slice(0, 6).map(i => ({item_id: i.item_id, cantidad: 1}));
   const texto = s.textoLineas(seis, insumos);
   assert.equal(texto.split('\n').length, 6, '5 renglones y el resumen');
@@ -457,7 +457,7 @@ test('Entregar: la persona del legajo muestra su historial; sin legajo pide sexo
     await ui2.tocar('Buscar persona');
     assert.ok(ui2.hay('Ana Paz'));
     assert.ok(ui2.hay('2026-11-20 · Otra institución'));
-    assert.ok(ui2.hay('1 · unidad Colchón'));
+    assert.ok(ui2.hay('Colchón: 1 · unidad'));
     assert.equal(ui2.hay('Sexo'), false);
   } finally { await ui2.close(); }
 });
@@ -539,6 +539,80 @@ test('Entregar (#1435): la respuesta de un DNI que ya no está en el campo se de
   } finally { await ui.close(); }
 });
 
+test('Entregar (#1435 ronda 2): volver a CUALQUIER DNI ya consultado no consulta de nuevo, aunque entre medio se haya consultado otro', async () => {
+  const base = await preparar();
+  const pedidos = servidorPersonas(base.r);
+  const pausa = () => base.s.PAUSA_BUSQUEDA_DNI_MS + 150;
+  const ui = await montar('StockEntregaScreen', {}, base);
+  try {
+    await ui.escribir('DNI', '30111222');
+    assert.deepEqual(pedidos, ['30111222']);
+    // Se borra un dígito y se espera la pausa: el de 7 se consulta solo (se llegó borrando desde 8).
+    await ui.escribir('DNI', '3011122');
+    await ui.hacer(() => esperar(pausa()));
+    assert.deepEqual(pedidos, ['30111222', '3011122'], 'el de 7 busca tras la pausa');
+    assert.ok(ui.hay('Ana Paz'));
+    // Se reescribe el dígito: el de 8 ya se consultó, aunque no fue el último.
+    await ui.escribir('DNI', '30111222');
+    assert.deepEqual(pedidos, ['30111222', '3011122'], 'no vuelve a consultar el de 8');
+    assert.ok(ui.hay('Ana Paz'), 'y vuelve a verse la persona');
+    // Lo mismo yendo al de 7: ni enseguida ni tras la pausa.
+    await ui.escribir('DNI', '3011122');
+    await ui.hacer(() => esperar(pausa()));
+    assert.equal(pedidos.length, 2, 'el de 7 ya consultado tampoco se repite');
+  } finally { await ui.close(); }
+});
+
+test('Entregar (#1435 ronda 2): un error (5xx) no marca el DNI como consultado: reescribirlo reintenta; lo definitivo sí se recuerda', async () => {
+  const base = await preparar();
+  const pedidos = servidorPersonas(base.r, (dni, n) => (n === 1 ? response(503, {}) : response(200, PERSONA_DE(dni))));
+  const ui = await montar('StockEntregaScreen', {}, base);
+  try {
+    await ui.escribir('DNI', '30111222');
+    assert.deepEqual(pedidos, ['30111222']);
+    assert.equal(ui.hay('Ana Paz'), false, 'el 503 no trajo a nadie');
+    await ui.escribir('DNI', '3011122');
+    await ui.escribir('DNI', '30111222');
+    assert.deepEqual(pedidos, ['30111222', '30111222'], 'tras un error, reescribir el DNI vuelve a consultar');
+    assert.ok(ui.hay('Ana Paz'));
+    await ui.escribir('DNI', '3011122');
+    await ui.escribir('DNI', '30111222');
+    assert.equal(pedidos.length, 2, 'ahora la respuesta fue definitiva: no repite');
+  } finally { await ui.close(); }
+
+  // El 429 sigue bloqueando la búsqueda sola mientras dura la espera, y tampoco se guarda.
+  const otra = await preparar();
+  const pedidos2 = servidorPersonas(otra.r, () => response(429, {detail: 'Demasiadas consultas.'}, {'Retry-After': '30'}));
+  const ui2 = await montar('StockEntregaScreen', {}, otra);
+  try {
+    await ui2.escribir('DNI', '30111222');
+    assert.ok(ui2.hay('Esperá 30 segundos'));
+    await ui2.escribir('DNI', '3011122');
+    await ui2.escribir('DNI', '30111222');
+    assert.deepEqual(pedidos2, ['30111222'], 'en espera no consulta, aunque el DNI no esté guardado');
+    assert.ok(ui2.hay('Esperá'));
+  } finally { await ui2.close(); }
+});
+
+test('Entregar (#1435 ronda 2): «sin legajo, pedir sexo» también se restaura al volver al DNI, sin consultar', async () => {
+  const base = await preparar();
+  const pedidos = servidorPersonas(base.r, (dni) => (dni === '30111222' ? response(200, {persona: null, historial: []}) : response(200, PERSONA_DE(dni))));
+  const ui = await montar('StockEntregaScreen', {}, base);
+  try {
+    await ui.escribir('DNI', '30111222');
+    assert.ok(ui.radio('Sexo: Masculino'));
+    assert.ok(ui.hay('No está en el legajo'));
+    await ui.escribir('DNI', '30111223');
+    assert.equal(ui.radio('Sexo: Masculino'), undefined, 'otra persona: no se pide el sexo');
+    assert.ok(ui.hay('Ana Paz'));
+    await ui.escribir('DNI', '30111222');
+    assert.deepEqual(pedidos, ['30111222', '30111223'], 'no consulta de nuevo');
+    assert.ok(ui.radio('Sexo: Masculino'), 'vuelve a pedir el sexo');
+    assert.ok(ui.hay('No está en el legajo'), 'con su aviso');
+    assert.equal(ui.hay('Ana Paz'), false);
+  } finally { await ui.close(); }
+});
+
 test('Entregar (#1435): sin legajo pide el sexo sin entrar en bucle; el 429 y los errores no se reintentan solos', async () => {
   const base = await preparar();
   const pedidos = servidorPersonas(base.r, (dni, n) => {
@@ -616,7 +690,7 @@ test('Ingresar: solo insumos activos, origen con su detalle y comprobante; el cu
     await ui.escribir('Detalle del origen', 'Vecinos');
     await ui.escribir('Comprobante (opcional)', 'R-001');
     await ui.confirmar('Registrar ingreso');
-    assert.equal(ui.alerts[0][1], 'Se suman al stock de este edificio:\n• 30 Agua (bidón)\nNo se puede deshacer desde la app.', 'Ingresar también pide confirmación, con la cantidad');
+    assert.equal(ui.alerts[0][1], 'Se suman al stock de este edificio:\n• Agua: 30 · bidón\nNo se puede deshacer desde la app.', 'Ingresar también pide confirmación, con la cantidad');
     assert.ok(ui.hay('Contá de dónde viene.'), 'el error por campo del back sale bajo su campo');
     assert.equal(ui.campo('Cantidad de Agua (bidón)').props.value, '30');
     await ui.confirmar('Registrar ingreso');
@@ -648,7 +722,7 @@ test('Traspasar: el destino sale de destinos-traspaso; SALDO_INSUFICIENTE conser
     await ui.escribir('Cantidad de Colchón (unidad)', '9');
     await ui.escribir('Observación (opcional)', 'Urgente');
     await ui.confirmar('Traspasar');
-    assert.equal(ui.alerts[0][1], 'Se pasan a Edificio Beta:\n• 9 Colchón (unidad)\nEs inmediato: el destino no confirma, y no se puede deshacer desde la app.');
+    assert.equal(ui.alerts[0][1], 'Se pasan a Edificio Beta:\n• Colchón: 9 · unidad\nEs inmediato: el destino no confirma, y no se puede deshacer desde la app.');
     assert.ok(ui.hay('Ahora hay: 4 · unidad'));
     assert.equal(ui.campo('Cantidad de Colchón (unidad)').props.value, '9');
     assert.equal(ui.radio('Edificio de destino: Edificio Beta · Escuela 12').props.accessibilityState.checked, true, 'el destino sigue elegido');
@@ -684,7 +758,7 @@ test('Ajustar: SALDO_CAMBIO muestra el saldo nuevo, conserva insumo, motivo y de
     await ui.tocar('Ajustar saldo');
     assert.equal(enviados.length, 0);
     assert.ok(ui.hay('Elegí el insumo que contaste.') && ui.hay('Elegí el motivo del ajuste.'));
-    await ui.elegir('Insumo: Colchón · 18 · unidad');
+    await ui.elegir('Insumo: Colchón: 18 · unidad');
     await ui.escribir('Cantidad contada', '18');
     await ui.elegir('Motivo: Otro');
     await ui.tocar('Ajustar saldo');
@@ -696,7 +770,7 @@ test('Ajustar: SALDO_CAMBIO muestra el saldo nuevo, conserva insumo, motivo y de
     igual(enviados[0].cuerpo, {uuid_cliente: enviados[0].cuerpo.uuid_cliente, item_id: 12, cantidad_contada: 10, saldo_visto: 18, motivo: 'OTRO', detalle: 'Se mojaron'});
     assert.ok(ui.hay('ahora hay 7'));
     assert.ok(ui.hay('Saldo en el sistema: 7 · unidad'), 'el saldo nuevo');
-    assert.equal(ui.radio('Insumo: Colchón · 7 · unidad').props.accessibilityState.checked, true, 'sigue elegido el mismo insumo');
+    assert.equal(ui.radio('Insumo: Colchón: 7 · unidad').props.accessibilityState.checked, true, 'sigue elegido el mismo insumo');
     assert.equal(ui.radio('Motivo: Otro').props.accessibilityState.checked, true);
     assert.equal(ui.campo('Detalle').props.value, 'Se mojaron');
     assert.equal(ui.campo('Cantidad contada').props.value, '', 'hay que volver a contar');
@@ -956,10 +1030,10 @@ const PANTALLAS_ESCRITURA = [
     campos: ['Cantidad de Colchón (unidad)', 'Observación (opcional)'], radios: ['Edificio de destino: Edificio Gama · Escuela 30']},
   {nombre: 'Ajustar', pantalla: 'StockAjusteScreen', get: () => ({[RUTA_SALDO]: SALDO()}), boton: 'Ajustar saldo',
     llenar: async (ui) => {
-      await ui.elegir('Insumo: Colchón · 18 · unidad'); await ui.escribir('Cantidad contada', '10');
+      await ui.elegir('Insumo: Colchón: 18 · unidad'); await ui.escribir('Cantidad contada', '10');
       await ui.elegir('Motivo: Otro'); await ui.escribir('Detalle', 'Se mojaron');
     },
-    campos: ['Cantidad contada', 'Detalle'], radios: ['Insumo: Colchón · 18 · unidad', 'Motivo: Otro']},
+    campos: ['Cantidad contada', 'Detalle'], radios: ['Insumo: Colchón: 18 · unidad', 'Motivo: Otro']},
 ];
 
 for (const p of PANTALLAS_ESCRITURA) {

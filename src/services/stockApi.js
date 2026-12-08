@@ -10,6 +10,7 @@ import { becasRequest } from './becasApi';
 import { hayRed } from './conectividad';
 import { verificarSinModulo } from './emergenciaPerfil';
 import { esSinModulo } from './sinModulo';
+import { textoCantidad, textoInsumoCantidad } from '../utils/cantidad';
 import { formatDate } from '../utils/dates';
 
 export const BASE = '/api/emergencia/';
@@ -175,22 +176,19 @@ export const normalizarSaldo = (payload) => {
   };
 };
 
-// «18 · unidad» / «18». La unidad es la del insumo. El punto medio separa la cantidad de la unidad: una unidad
-// numérica («10») pegada a la cantidad se leía como un solo número («12 10» → 1210) (#1438).
-export const textoCantidad = (cantidad, unidadTexto = '') => `${numero(cantidad)}${unidadTexto ? ` · ${unidadTexto}` : ''}`;
+// «18 · unidad» / «18» y «Colchón: 18 · unidad» (#1438): viven en utils/cantidad para compartirlos con Recibir kits.
+export { textoCantidad, textoInsumoCantidad };
 
 // Renglones por insumo que entran en el aviso de confirmación (un toast sin desplazamiento): el resto se resume.
 export const MAX_RENGLONES_AVISO = 5;
 
-// «• 2 Colchón (unidad)» por línea armada (`armarLineas`), con el nombre y la unidad del insumo. Es lo que se manda:
+// «• Colchón: 2 · unidad» por línea armada (`armarLineas`), con el nombre y la unidad del insumo. Es lo que se manda:
 // el aviso no puede mostrar otra cosa (#1434). Con más de MAX_RENGLONES_AVISO, las primeras y «y X insumos más».
 export const textoLineas = (lineas, insumos = []) => {
   const lista_ = lista(lineas);
   const renglon = (linea) => {
     const insumo = lista(insumos).find((i) => String(i.item_id) === String(linea.item_id));
-    const nombre = texto(insumo?.nombre) || `Insumo ${linea.item_id}`;
-    const u = texto(insumo?.unidad);
-    return `• ${numero(linea.cantidad)} ${nombre}${u ? ` (${u})` : ''}`;
+    return `• ${textoInsumoCantidad(texto(insumo?.nombre) || `Insumo ${linea.item_id}`, linea.cantidad, texto(insumo?.unidad))}`;
   };
   const visibles = lista_.slice(0, MAX_RENGLONES_AVISO).map(renglon);
   const resto = lista_.length - visibles.length;

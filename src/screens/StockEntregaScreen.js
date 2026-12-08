@@ -8,7 +8,7 @@ import { useToast } from '../context/ToastContext';
 import useCargaStock from '../hooks/useCargaStock';
 import useEnvioStock from '../hooks/useEnvioStock';
 import {
-  PAUSA_BUSQUEDA_DNI_MS, SEXOS, armarEntrega, dniLimpio, dniValido, momentoBusquedaDni, armarLineas, clasificarErrorEscritura, getPersona, getSaldo, hayErrores, postEntrega, textoCantidad, textoEspera,
+  PAUSA_BUSQUEDA_DNI_MS, SEXOS, armarEntrega, dniLimpio, dniValido, momentoBusquedaDni, armarLineas, clasificarErrorEscritura, getPersona, getSaldo, hayErrores, postEntrega, textoEspera, textoInsumoCantidad,
   textoLineas, validarEntrega,
 } from '../services/stockApi';
 import { formatDate } from '../utils/dates';
@@ -56,31 +56,38 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
   const erroresCantidad = { ...(erroresCliente.cantidades || {}) };
 
   // Búsqueda automática (#1435). `pedido` numera las consultas: cualquier cambio del DNI lo sube y la respuesta que
-  // vuelve con otro número (un DNI que ya no está en el campo) se descarta. `ultimoDni` es el último DNI consultado:
-  // el mismo DNI no se vuelve a consultar solo (no gasta el tope SEC-25). La espera del 429 vive en un ref para que el
-  // temporizador de los 7 dígitos no lea un valor viejo.
+  // vuelve con otro número (un DNI que ya no está en el campo) se descarta. `consultados` guarda, por DNI, el resultado
+  // DEFINITIVO de la consulta (persona del legajo, o «sin legajo: pedir sexo / nombre»): volver a cualquier DNI ya
+  // consultado restaura ese estado sin consultar (no gasta el tope SEC-25). Un error (sin red, 5xx, 429) no se guarda:
+  // el DNI se puede volver a consultar. La espera del 429 vive en un ref para que el temporizador de los 7 dígitos no
+  // lea un valor viejo.
   const pedido = useRef(0);
   const pausa = useRef(null);
-  const ultimoDni = useRef('');
-  const ultimaPersona = useRef(null);
+  const consultados = useRef(new Map());
   const esperaPersonaHasta = useRef(0);
   useEffect(() => () => { clearTimeout(pausa.current); pedido.current += 1; }, []);
+
+  const mostrar = (resultado) => {
+    setPersona(resultado.respuesta); setPideSexo(resultado.pideSexo); setPideNombre(resultado.pideNombre); setAvisoPersona(resultado.aviso);
+  };
 
   const buscar = async (dniBuscado, sexoBuscado) => {
     const falta = esperaPersonaHasta.current - Date.now();
     if (falta > 0) { setAvisoPersona(textoEspera(falta)); return; }
     const mio = pedido.current + 1;
     pedido.current = mio;
-    ultimoDni.current = dniBuscado;
     setBuscando(true);
     setAvisoPersona('');
     try {
       const respuesta = await getPersona(dispositivoId, edificioId, { dni: dniBuscado, sexo: sexoBuscado });
-      if (mio !== pedido.current) return;
-      setPersona(respuesta);
-      if (respuesta.persona) { ultimaPersona.current = { dni: dniBuscado, respuesta }; setPideSexo(false); setPideNombre(false); return; }
       // Sin legajo: el Registro necesita el sexo; si ya se mandó y tampoco, se pide nombre y apellido (alta mínima).
-      if (sexoBuscado) { setPideNombre(true); setAvisoPersona('No figura en el Registro. Cargá su nombre y apellido para entregarle.'); } else { setPideSexo(true); setAvisoPersona('No está en el legajo. Elegí el sexo que figura en el DNI y buscá de nuevo, o cargá su nombre y apellido.'); }
+      const resultado = { respuesta, pideSexo: false, pideNombre: false, aviso: '' };
+      if (!respuesta.persona && sexoBuscado) { resultado.pideNombre = true; resultado.aviso = 'No figura en el Registro. Cargá su nombre y apellido para entregarle.'; }
+      else if (!respuesta.persona) { resultado.pideSexo = true; resultado.aviso = 'No está en el legajo. Elegí el sexo que figura en el DNI y buscá de nuevo, o cargá su nombre y apellido.'; }
+      // La consulta ya se gastó: se guarda aunque el DNI haya cambiado mientras tanto.
+      consultados.current.set(dniBuscado, resultado);
+      if (mio !== pedido.current) return;
+      mostrar(resultado);
     } catch (e) {
       const c = clasificarErrorEscritura(e);
       // El tope vale para quien sea el DNI: se anota aunque la respuesta haya llegado tarde.
@@ -106,14 +113,11 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
     const momento = momentoBusquedaDni(valor);
     const limpio = dniLimpio(valor);
     if (!momento) return;
-    // Mismo DNI que ya se consultó: no se repite; si era una persona del legajo, se vuelve a mostrar.
-    if (limpio === ultimoDni.current) {
-      if (ultimaPersona.current?.dni === limpio) setPersona(ultimaPersona.current.respuesta);
-      return;
-    }
+    // DNI ya consultado (el último o uno anterior): no se repite, se vuelve a mostrar lo que dio.
+    if (consultados.current.has(limpio)) { mostrar(consultados.current.get(limpio)); return; }
     // Siempre sin sexo: es un DNI nuevo, el sexo se pide después (y con el botón).
     if (momento === 'ya') buscar(limpio, '');
-    else pausa.current = setTimeout(() => { if (limpio !== ultimoDni.current) buscar(limpio, ''); }, PAUSA_BUSQUEDA_DNI_MS);
+    else pausa.current = setTimeout(() => { if (!consultados.current.has(limpio)) buscar(limpio, ''); }, PAUSA_BUSQUEDA_DNI_MS);
   };
 
   const buscarPersona = async () => {
@@ -180,9 +184,9 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
             <Text style={[styles.etiqueta, { color: theme.colors.text, fontFamily: typography.semibold }]}>Entregas anteriores</Text>
             {persona.historial.length === 0 ? <Text style={ayuda}>No recibió insumos antes.</Text> : null}
             {persona.historial.map((entrega, i) => (
-              <View key={`h${i}`} accessible accessibilityLabel={`${entrega.creado_en ? formatDate(entrega.creado_en, { includeTime: true }) : ''}, ${entrega.institucion}: ${entrega.lineas.map((l) => `${textoCantidad(l.cantidad, l.unidad)} de ${l.nombre}`).join(', ')}`}>
+              <View key={`h${i}`} accessible accessibilityLabel={`${entrega.creado_en ? formatDate(entrega.creado_en, { includeTime: true }) : ''}, ${entrega.institucion}: ${entrega.lineas.map((l) => textoInsumoCantidad(l.nombre, l.cantidad, l.unidad)).join(', ')}`}>
                 <Text style={sub}>{`${entrega.creado_en ? formatDate(entrega.creado_en, { includeTime: true }) : 'Sin fecha'} · ${entrega.institucion}`}</Text>
-                <Text style={ayuda}>{entrega.lineas.map((l) => `${textoCantidad(l.cantidad, l.unidad)} ${l.nombre}`).join(', ')}</Text>
+                <Text style={ayuda}>{entrega.lineas.map((l) => textoInsumoCantidad(l.nombre, l.cantidad, l.unidad)).join(', ')}</Text>
               </View>
             ))}
           </View>
