@@ -24,19 +24,32 @@ const text = node => node.children.map(value => typeof value === 'string' ? valu
 const esperar = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 const plano = valor => JSON.parse(JSON.stringify(valor ?? null));
 
+const puros = new Map();
 function loadPure(relative) {
-  const {code} = transformSync(fs.readFileSync(path.join(root, relative), 'utf8'), {
-    babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs']});
+  if (!puros.has(relative)) {
+    puros.set(relative, transformSync(fs.readFileSync(path.join(root, relative), 'utf8'), {
+      babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs']}).code);
+  }
+  const code = puros.get(relative);
   const module = {exports: {}};
   vm.runInNewContext('(function(module,exports){' + code + '\n})', {})(module, module.exports);
   return module.exports;
 }
 
+// Babel es lo caro de cada montaje (~2 s por test en el runner): se transpila una vez por archivo.
+const transpilados = new Map();
+function transpilar(filename) {
+  if (!transpilados.has(filename)) {
+    transpilados.set(filename, transformSync(fs.readFileSync(filename, 'utf8'), {
+      filename, babelrc: false, configFile: false,
+      plugins: ['@babel/plugin-transform-react-jsx', '@babel/plugin-transform-modules-commonjs']}).code);
+  }
+  return transpilados.get(filename);
+}
+
 function loadScreen(relative, mocks, extra = {}) {
   const filename = path.join(root, relative);
-  const {code} = transformSync(fs.readFileSync(filename, 'utf8'), {
-    filename, babelrc: false, configFile: false,
-    plugins: ['@babel/plugin-transform-react-jsx', '@babel/plugin-transform-modules-commonjs']});
+  const code = transpilar(filename);
   const module = {exports: {}};
   const context = vm.createContext({console, setTimeout, clearTimeout, Date, setInterval: () => 0, clearInterval: () => {}, ...extra});
   vm.runInContext('(function(require,module,exports){' + code + '\n})', context)(
