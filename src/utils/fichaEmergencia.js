@@ -203,6 +203,14 @@ export const esMenor = (plano, hoy = new Date()) => {
 // ---- Plano ↔ anidado ----
 const vacio = (valor) => valor === null || valor === undefined || (typeof valor === 'string' && valor.trim() === '');
 
+// El DNI guardado que se tolera al confirmar: solo el del responsable del grupo. El back (confirmar_integrante)
+// exime del formato únicamente el DNI del responsable; a un integrante común le rige la regla aunque vuelva intacto.
+// `persona.responsable` lo manda el back solo en la fila del responsable (Cambio 520); en las demás es null.
+export const dniGuardadoDe = (persona) => {
+  if (!persona?.responsable || !persona.ficha) return null;
+  return fichaAPlano(persona.ficha).dni ?? null;
+};
+
 // La ficha guardada (§13.6, anidada, con `version`) → {campo: valor} para la pantalla. La fecha va
 // como DD/MM/AAAA; los booleanos quedan true/false (sin responder: ausente).
 export const fichaAPlano = (ficha) => {

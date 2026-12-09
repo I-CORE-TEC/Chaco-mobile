@@ -86,6 +86,19 @@ test('ficha: un DNI legado guardado se tolera si vuelve intacto; tipeado o disti
   assert.equal(v({dni: '30111222'}, {dniGuardado: null}), undefined);
 });
 
+test('ficha: el DNI legado solo se exime al responsable; un integrante común con «3011122A» intacto se rechaza (#1441)', async () => {
+  const {f} = await preparar();
+  const ficha = {datos_personales: {dni: '3011122A'}};
+  const integrante = {...FILA(2), responsable: null, ficha};
+  const responsable = {...FILA(1), responsable: {id: 7, nombre: 'Pérez, Ana', dni: '3011122A'}, ficha};
+  assert.equal(f.dniGuardadoDe(integrante), null, 'integrante no responsable');
+  assert.equal(f.dniGuardadoDe(responsable), '3011122A', 'responsable');
+  assert.equal(f.dniGuardadoDe(null), null);
+  const v = (persona) => f.validarConfirmacion({...MINIMO, dni: '3011122A'}, {plazaId: 41, hoy: HOY, dniGuardado: f.dniGuardadoDe(persona)}).dni;
+  assert.ok(v(integrante), 'integrante: error de dni');
+  assert.equal(v(responsable), undefined, 'responsable: tolerado');
+});
+
 test('ficha: el mínimo bloquea lo que el back exige siempre; nombre, apellido, sexo y fecha los completa el legajo', async () => {
   const {f} = await preparar();
   const v = (plano, extra = {}) => Object.keys(f.validarConfirmacion(plano, {plazaId: 41, hoy: HOY, ...extra})).sort();
