@@ -8,7 +8,7 @@ import {
   TEXTO_REINTENTAR_LECTURA, TEXTO_SIN_RED, abrirSesion, buscar, clasificarErrorLlegada, escucharRed, hayConexion, pasoDeBusqueda,
   accionesSinDerivacion, textoDerivadaAOtroEdificio, PRIORIDADES, cargarDerivaciones, cargarDetalleDerivacion, textoDePersonas, tituloDeFamilia,
 } from '../services/emergenciaLlegadas';
-import { cleanDigits } from '../utils/dni';
+import { DNI_MAXLENGTH_TECLEADO, cleanDigits, tecleadoDniSinBorrar } from '../utils/dni';
 import { formatDate } from '../utils/dates';
 import { statusTones } from '../theme/statusBadges';
 import { keyboardDismissModeFor } from '../utils/teclado';
@@ -190,7 +190,7 @@ export default function EmergenciaLlegadaBuscarScreen({
   };
 
   const cambiarDni = (texto) => {
-    setDni(cleanDigits(texto).slice(0, 8));
+    setDni(tecleadoDniSinBorrar(texto));
     setErrorDni([]);
     setResultado(null);
   };
@@ -273,7 +273,7 @@ export default function EmergenciaLlegadaBuscarScreen({
       <View style={tarjeta}>
         <Text accessibilityRole="header" style={[styles.titulo, { color: theme.colors.text, fontFamily: typography.bold }]}>{TITULO_BUSCAR}</Text>
         <Text style={ayuda}>{AYUDA_DNI}</Text>
-        <TextInput value={dni} onChangeText={cambiarDni} keyboardType="number-pad" maxLength={8} accessibilityLabel="DNI"
+        <TextInput value={dni} onChangeText={cambiarDni} keyboardType="number-pad" maxLength={DNI_MAXLENGTH_TECLEADO} accessibilityLabel="DNI"
           placeholder="Solo números" placeholderTextColor={theme.colors.textSoft} returnKeyType="search" onSubmitEditing={tocarBuscar}
           style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface,
             borderColor: errorDni.length ? theme.colors.danger : theme.colors.border }]} />

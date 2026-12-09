@@ -271,16 +271,29 @@ test('Buscar: ALOJADA muestra el mensaje, si es acá y dónde (solo si viene)', 
   } finally { await ui.close(); }
 });
 
+test('Buscar (#1441): un DNI con letras se queda escrito, no pide nada y marca el campo', async () => {
+  const ui = await montarBuscar(() => response(200, {}));
+  try {
+    await ui.escribir('DNI', '3011122A');
+    assert.equal(ui.input('DNI').props.value, '3011122A', 'el campo muestra lo escrito');
+    await ui.pressButton('Buscar');
+    assert.equal(sinLista(ui.calls).length, 0, 'con letras no se llama a la API');
+    assert.ok(ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
+    await ui.escribir('DNI', '30-111-222');
+    assert.equal(ui.input('DNI').props.value, '30111222');
+  } finally { await ui.close(); }
+});
+
 test('Buscar: un DNI inválido no pide nada; 400 VALIDACION `dni` se marca en el campo', async () => {
   const ui = await montarBuscar(() => response(400, {code: 'VALIDACION', detail: 'DNI raro', dni: ['DNI raro'], non_field_errors: ['DNI raro']}));
   try {
     await ui.escribir('DNI', '123');
     await ui.pressButton('Buscar');
     assert.equal(sinLista(ui.calls).length, 0);
-    assert.ok(ui.labels().includes('Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.'));
+    assert.ok(ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
     assert.equal(ui.input('DNI').props.style.find(s => s && s.borderColor).borderColor, '#D00000');
     await ui.escribir('DNI', '1234567');
-    assert.ok(!ui.labels().includes('Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.'), 'al escribir se limpia');
+    assert.ok(!ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'), 'al escribir se limpia');
     await ui.pressButton('Buscar');
     assert.ok(ui.labels().includes('DNI raro'));
   } finally { await ui.close(); }

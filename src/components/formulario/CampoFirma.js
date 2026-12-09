@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import TextInput from '../FormInput';
 import { useTheme } from '../../context/ThemeContext';
 import { fontSizes, radii } from '../../theme';
-import { errorFirma, firmanteDe, DNI_FIRMANTE, soloDigitos } from '../../services/definicionFormulario';
+import { errorFirma, firmanteDe, DNI_MAXLENGTH_TECLEADO, MENSAJE_DNI_INVALIDO, dniIngresadoValido, soloDigitos, tecleadoDniSinBorrar } from '../../services/definicionFormulario';
 import { ALTO_FIRMA, ANCHO_FIRMA, COLOR_TRAZO, GROSOR_TRAZO, generarPngFirma, trazoAPath } from './firmaPng';
 
 export const textoFirmante = (value) => {
@@ -130,14 +130,14 @@ function ModalFirma({ field, inicial, onCancelar, onConfirmar }) {
     let motivo = '';
     if (!trazos.length) motivo = 'Firmá en el recuadro.';
     else if (!nombreLimpio) motivo = 'Completá el nombre y apellido de quien firma.';
-    else if (!DNI_FIRMANTE.test(dni)) motivo = 'Ingresá un DNI válido de 7 u 8 dígitos.';
+    else if (!dniIngresadoValido(dni)) motivo = MENSAJE_DNI_INVALIDO;
     setError(motivo);
     if (motivo) return;
     setGuardando(true);
     try {
       const item = await generarPngFirma({ trazos, ancho: tam.current.ancho, alto: tam.current.alto,
         svg: svgRef.current, clave: field.clave || field.original_id || field.id });
-      await onConfirmar({ ...item, firmante: { nombre: nombreLimpio, dni } });
+      await onConfirmar({ ...item, firmante: { nombre: nombreLimpio, dni: soloDigitos(dni) } });
     } catch (e) {
       setError(e?.message || 'No se pudo guardar la firma.');
       setGuardando(false);
@@ -163,9 +163,9 @@ function ModalFirma({ field, inicial, onCancelar, onConfirmar }) {
             accessibilityLabel="Nombre y apellido de quien firma" placeholder="Nombre y apellido"
             placeholderTextColor={theme.colors.textSoft} autoCapitalize="words" style={input} />
           <Text style={etiqueta}>DNI *</Text>
-          <TextInput value={dni} onChangeText={(texto) => { setDni(soloDigitos(texto).slice(0, 8)); setError(''); }}
+          <TextInput value={dni} onChangeText={(texto) => { setDni(tecleadoDniSinBorrar(texto)); setError(''); }}
             accessibilityLabel="DNI de quien firma" placeholder="Solo números"
-            keyboardType="number-pad" inputMode="numeric" placeholderTextColor={theme.colors.textSoft} style={input} />
+            keyboardType="number-pad" inputMode="numeric" maxLength={DNI_MAXLENGTH_TECLEADO} placeholderTextColor={theme.colors.textSoft} style={input} />
           {error ? (
             <Text accessibilityRole="alert" style={[styles.error, { color: theme.colors.danger, fontFamily: typography.medium }]}>{error}</Text>
           ) : null}

@@ -242,10 +242,13 @@ test('DNI del apoderado: 7 u 8 dígitos tras quitar lo que no es dígito, vacío
   const {definition: api} = await setup();
   const dni = field('pg-9', {origen: 'persona_vinculada', vinculo: 'dni', texto: 'DNI del apoderado'});
   const campo = {...dni, etiqueta: dni.texto};
-  assert.match(api.errorDelCampo(campo, '343333333'), /DNI válido de 7 u 8 dígitos/);
-  assert.match(api.problemasDelDiseno([campo], {'pg-9': '343333333'})[0], /DNI del apoderado: Ingresá un DNI válido/);
-  for (const ok of ['34333333', '3433333', '34.333.333', '']) assert.equal(api.errorDelCampo(campo, ok), '');
-  assert.match(api.errorDelCampo(campo, '123456'), /DNI válido/);
+  const MENSAJE = 'Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).';
+  assert.equal(api.errorDelCampo(campo, '343333333'), MENSAJE);
+  assert.match(api.problemasDelDiseno([campo], {'pg-9': '343333333'})[0], /DNI del apoderado: Ingresá un DNI de 7 u 8 números/);
+  for (const ok of ['34333333', '3433333', '34.333.333', '34-333-333', '34 333 333', '']) assert.equal(api.errorDelCampo(campo, ok), '', ok);
+  assert.equal(api.errorDelCampo(campo, '123456'), MENSAJE);
+  // #1441: con letras se rechaza en vez de borrárselas («3433333A» no es 3433333).
+  for (const malo of ['3433333A', '34333O33', 'abc']) assert.equal(api.errorDelCampo(campo, malo), MENSAJE, malo);
   // Otro vínculo de la persona vinculada no se ve afectado.
   assert.equal(api.errorDelCampo({...campo, vinculo: 'nombre'}, '343333333'), '');
   // Oculto por condición: el motor lo saca de efectivas y de los campos evaluados.

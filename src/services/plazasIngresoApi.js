@@ -4,6 +4,7 @@
 import { becasRequest } from './becasApi';
 import { BASE, conVerificacion, fechaNacimientoIso } from './emergenciaApi';
 import { esCampoFirma, llevaArchivo } from './definicionFormulario';
+import { MENSAJE_DNI_INVALIDO, dniIngresadoValido } from '../utils/dni';
 
 export const RUTAS_INGRESO = {
   persona: (dispositivoId) => `${BASE}dispositivos/${encodeURIComponent(dispositivoId)}/ingreso/persona/`,
@@ -16,6 +17,8 @@ export const SEXOS_INGRESO = [{ valor: 'F', titulo: 'Femenino' }, { valor: 'M', 
 
 const presente = (valor) => valor !== null && valor !== undefined && !(typeof valor === 'string' && valor.trim() === '');
 const texto = (valor) => (presente(valor) ? String(valor).trim() : '');
+// El DNI se valida con la regla única de utils/dni; la pantalla la toma de acá.
+export { MENSAJE_DNI_INVALIDO, dniIngresadoValido };
 export const soloDigitos = (valor) => String(valor ?? '').replace(/\D/g, '');
 
 // ---- Lecturas y envío ----
@@ -53,8 +56,7 @@ export const ingresarPersona = (dispositivoId, datos = {}, opciones = {}) => con
 // La app exige sexo y fecha de nacimiento aunque el back los acepta vacíos (decisión del PM).
 export const validarPersonaNueva = ({ dni, nombre, apellido, sexo, fecha_nacimiento } = {}, ahora = new Date()) => {
   const errores = {};
-  const digitos = soloDigitos(dni);
-  if (digitos.length < 7 || digitos.length > 8) errores.dni = ['Escribí un DNI de 7 u 8 dígitos.'];
+  if (!dniIngresadoValido(dni)) errores.dni = [MENSAJE_DNI_INVALIDO];
   if (!presente(nombre)) errores.nombre = ['Falta el nombre.'];
   if (!presente(apellido)) errores.apellido = ['Falta el apellido.'];
   if (!SEXOS_INGRESO.some((s) => s.valor === texto(sexo).toUpperCase())) errores.sexo = ['Elegí el sexo.'];

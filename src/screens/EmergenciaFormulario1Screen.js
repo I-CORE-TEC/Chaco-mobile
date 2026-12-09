@@ -20,7 +20,7 @@ import {
 } from '../services/emergenciaCola';
 import { aJpeg } from '../utils/jpeg';
 import {
-  cleanDigits, formatDni, isValidDni, normalizeDateText, normalizeSex, parseDniCode, pausaDeSugerencias, sugerenciasDesdeLaPrevia, tecleadoDni,
+  DNI_MAXLENGTH_TECLEADO, cleanDigits, dniBienEscrito, formatDni, isValidDni, normalizeDateText, normalizeSex, parseDniCode, pausaDeSugerencias, sugerenciasDesdeLaPrevia, tecleadoDni, tecleadoDniSinBorrar,
 } from '../utils/dni';
 import {
   ASISTENCIA, AVISOS, CANTIDADES, FOTOS, MAX_DIRECCION, MAX_TRASLADO_OTRO, SEXOS, TRASLADOS,
@@ -175,9 +175,11 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
   // Busca solo por DNI (#1301). Si no está en los legajos (404 `no_en_legajo`), pide el sexo y la segunda
   // pasada va con él a Base de Personas. `dniElegido`: el DNI de una sugerencia, que todavía no está en `datos`.
   const buscarPersona = async (dniElegido = null) => {
-    const dni = cleanDigits(dniElegido ?? datos.dni);
+    const escrito = dniElegido ?? datos.dni;
+    const dni = cleanDigits(escrito);
     const conSexo = pidioSexo && dniElegido == null;
-    const faltan = validarConsulta({ dni, sexo: datos.sexo }, { conSexo });
+    // Se valida lo escrito, no lo limpio: «9000141A» no es 9000141 (#1441).
+    const faltan = validarConsulta({ dni: escrito, sexo: datos.sexo }, { conSexo });
     if (hayErrores(faltan)) {
       setAvisoConsulta({ tono: 'warning', texto: listaDeErrores(faltan).map((e) => e.texto).join(' ') });
       return;
@@ -258,7 +260,8 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
 
   // Sugerencias del legajo mientras se escribe el DNI (#1299, punto 4). Silenciosas: cualquier error es «sin
   // sugerencias» y el campo sigue como siempre; 404 (back sin el extremo) y 429 las pausan un minuto.
-  const dniTecleado = datos ? cleanDigits(datos.dni) : '';
+  // Con una letra en el DNI no se sugiere nada: sería buscar a otra persona.
+  const dniTecleado = datos && dniBienEscrito(datos.dni) ? cleanDigits(datos.dni) : '';
   const sinConsultar = !datos?.consulta;
   useEffect(() => {
     pedidoSugerencias.current += 1;
@@ -622,7 +625,7 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
 
         <Text style={[etiqueta, styles.separado]}>DNI del responsable *</Text>
         <View style={styles.fila}>
-          <TextInput value={datos.dni} onChangeText={(texto) => cambiar({ dni: tecleadoDni(texto) })}
+          <TextInput value={datos.dni} onChangeText={(texto) => cambiar({ dni: tecleadoDniSinBorrar(texto) })} maxLength={DNI_MAXLENGTH_TECLEADO}
             keyboardType="number-pad" inputMode="numeric" autoComplete="off" accessibilityLabel="DNI del responsable"
             placeholder="Solo números" placeholderTextColor={theme.colors.textSoft} style={[...caja(['dni']), styles.flex]} />
           <CustomButton title="Escanear DNI" variant="secondary" iconLeft="scan-outline" onPress={abrirScanner} />

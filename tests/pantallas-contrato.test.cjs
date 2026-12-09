@@ -153,6 +153,24 @@ test('P5: DNI duplicado bloquea con el Alert de siempre y no consulta', async ()
   } finally {await ui.close();}
 });
 
+test('#1441: un DNI con letras se queda escrito, no consulta y avisa con el mensaje (antes se borraba la letra)', async () => {
+  const MENSAJE = 'Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).';
+  const ui = await mountDetail();
+  try {
+    await ui.press('AGREGAR PERSONA');
+    const campo = () => ui.tree.root.findAllByType('TextInput').find(node => ['numeric', 'number-pad'].includes(node.props.keyboardType));
+    await renderer.act(async () => {campo().props.onChangeText('3012345A');});
+    assert.equal(campo().props.value, '3012345A', 'el campo muestra lo escrito');
+    await ui.press('F', 'Pressable');
+    await ui.press('SIGUIENTE');
+    assert.equal(ui.calls.consultar, 0, 'con letras no consulta');
+    assert.ok(ui.alerts.some(value => value && value.message === MENSAJE), 'avisa con el mensaje del DNI');
+    // Con puntos se acepta y se limpia a dígitos.
+    await renderer.act(async () => {campo().props.onChangeText('30.123.456');});
+    assert.equal(campo().props.value, '30123456');
+  } finally {await ui.close();}
+});
+
 test('P5: DNI con caso rechazado o de baja avisa sin bloquear y deja seguir', async () => {
   for (const [estado, palabra] of [['RECHAZADO', 'rechazado'], ['BAJA', 'dado de baja']]) {
     const ui = await mountDetail({duplicado: {bloquear: false, avisar: true, estado}});

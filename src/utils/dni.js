@@ -2,12 +2,24 @@
 // parámetros) y helpers de identidad. Salió de RelevamientoDetailScreen sin cambios para que
 // Emergencia la use igual que Becas.
 export const cleanDigits = (value = '') => String(value || '').replace(/\D/g, '');
-export const isValidDni = (value = '') => /^\d{7,8}$/.test(cleanDigits(value));
+// Lo que escribe una persona (#1441): solo dígitos, con puntos, guiones o espacios como separadores. Una letra u
+// otro carácter NO se borra en silencio (`9000141A` no pasa a ser `9000141`, otra persona): se rechaza.
+export const dniBienEscrito = (value = '') => /^[\d.\-\s]*$/.test(String(value ?? '')) && cleanDigits(value) !== '';
+export const dniIngresadoValido = (value = '') => dniBienEscrito(value) && /^\d{7,8}$/.test(cleanDigits(value));
+export const isValidDni = dniIngresadoValido;
+// Para los campos de DNI donde se tipea: mientras solo haya dígitos y separadores se limpia a dígitos (hasta 8, como
+// antes); si hay una letra u otro carácter el texto se deja como está —el usuario ve lo que escribió— y el error sale
+// al validar. `DNI_MAXLENGTH_TECLEADO` deja pegar «12.345.678» sin que el campo lo corte.
+export const DNI_MAXLENGTH_TECLEADO = 12;
+export const tecleadoDniSinBorrar = (value = '') => {
+  const texto = String(value ?? '');
+  return !/^[\d.\-\s]*$/.test(texto) ? texto.slice(0, DNI_MAXLENGTH_TECLEADO) : cleanDigits(texto).slice(0, 8);
+};
 
 // Lo mismo que `core.dni` del back (`LARGOS_DNI_VALIDOS`, `MENSAJE_DNI_INVALIDO`, `normalizar_dni`, `dni_valido`):
 // el DNI son solo dígitos, de 7 u 8, y el mensaje es el mismo que ve el backoffice.
 export const DNI_LARGO_MAXIMO = 8;
-export const MENSAJE_DNI_INVALIDO = 'Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.';
+export const MENSAJE_DNI_INVALIDO = 'Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).';
 // Lo tecleado o pegado reducido a lo que el campo acepta: dígitos, hasta el largo máximo.
 export const tecleadoDni = (value = '') => cleanDigits(value).slice(0, DNI_LARGO_MAXIMO);
 // Para mostrar: `49103788` → `49.103.788`, como el filtro `|dni` del backoffice. Se envía siempre sin puntos.

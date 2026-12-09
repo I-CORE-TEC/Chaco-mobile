@@ -578,7 +578,9 @@ test('FIRMA: el pad pide nombre y DNI válidos antes de confirmar', async () => 
     assert.ok(ui.labels().includes('Firmá en el recuadro.'));
     const dni = ui.tree.root.findAllByType('TextInput').find(n => n.props.accessibilityLabel === 'DNI de quien firma');
     await renderer.act(async () => {dni.props.onChangeText('30.123.456x9');});
-    assert.equal(dni.props.value, '30123456', 'solo dígitos y hasta 8');
+    assert.equal(dni.props.value, '30.123.456x9', '#1441: con una letra el campo muestra lo escrito (no se la borra)');
+    await renderer.act(async () => {dni.props.onChangeText('30.123.456');});
+    assert.equal(dni.props.value, '30123456', 'sin letras, solo dígitos y hasta 8');
     await ui.press('Cancelar', 'TouchableOpacity');
     assert.equal(ui.labels().includes('Limpiar'), false);
   } finally {await ui.close();}
@@ -612,7 +614,7 @@ test('FIRMA: una firma opcional a medias es un faltante', async () => {
   try {
     await ui.pressButton('Confirmar y enviar');
     assert.equal(ui.calls.enviados.length, 0);
-    assert.ok(ui.labels().includes('• Firma del director: Ingresá un DNI válido de 7 u 8 dígitos para quien firma.'), ui.labels().join('|'));
+    assert.ok(ui.labels().includes('• Firma del director: Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'), ui.labels().join('|'));
   } finally {await ui.close();}
 });
 

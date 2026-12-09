@@ -10,7 +10,7 @@ import { useToast } from '../context/ToastContext';
 import { TEXTO_SIN_RED, intentarAccion } from '../services/plazasAccionesApi';
 import {
   SEXOS_INGRESO, bloqueoDePersona, buscarPersonaIngreso, formularioDeIngreso, getFormularioIngreso, ingresarPersona,
-  TEXTO_SIN_PERMISO_ALTA, normalizarBusquedaPersona, respuestasDeIngreso, soloDigitos, validarPersonaNueva, vistaDePersona,
+  TEXTO_SIN_PERMISO_ALTA, normalizarBusquedaPersona, MENSAJE_DNI_INVALIDO, dniIngresadoValido, respuestasDeIngreso, validarPersonaNueva, vistaDePersona,
 } from '../services/plazasIngresoApi';
 import { evaluarDiseno, problemasDelDiseno } from '../services/definicionFormulario';
 import { dniConPuntos } from '../services/plazasApi';
@@ -27,7 +27,7 @@ const avisar = (fn, valor) => {
 };
 
 const CAMPOS_ALTA = ['dni', 'nombre', 'apellido', 'sexo', 'fecha_nacimiento'];
-const dniValido = (dni) => [7, 8].includes(soloDigitos(dni).length);
+const dniValido = dniIngresadoValido;
 
 // Ingresar a una persona en una cama (§18): 1) persona (buscar por DNI o dar de alta), 2) formulario de ingreso
 // si el tipo lo tiene (mismo renderizador que las inspecciones), 3) confirmar. Solo con conexión, sin cola, y no
@@ -84,7 +84,7 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
     [formulario, valores]);
 
   const erroresAlta = intentado && esAlta ? validarPersonaNueva(datosAlta) : {};
-  const erroresDni = intentado && !resultado && !dniValido(dni) ? ['Escribí un DNI de 7 u 8 dígitos.'] : [];
+  const erroresDni = intentado && !resultado && !dniValido(dni) ? [MENSAJE_DNI_INVALIDO] : [];
   const errorDe = (campo) => [...(erroresAlta[campo] || []), ...(erroresServidor[campo] || [])];
 
   const cambiarDni = (valor) => {

@@ -219,7 +219,7 @@ test('Ficha (confirmar): sin el mínimo no manda nada y marca cada campo; comple
     assert.match(ui.toasts.at(-1).message, /^Faltan 7 datos/);
     const labels = ui.labels();
     for (const t of ['• Parentesco: Falta: parentesco con quien responde por la familia.', '• Embarazo: Falta: avisos de salud · respondé sí o no a embarazo.',
-      '• DNI: Sin un número de DNI válido (7 u 8 dígitos) no se puede confirmar a la persona con cama.']) assert.ok(labels.includes(t), t);
+      '• DNI: Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).']) assert.ok(labels.includes(t), t);
     await ui.llenarMinimo();
     await ui.press('Medicación crítica: Sí');
     await ui.pressButton('Confirmar persona');
@@ -258,6 +258,21 @@ test('Ficha (confirmar): un menor de 16 pide el adulto responsable con el mínim
     await ui.escribir('Adulto responsable', 'Rosa Benítez');
     await ui.pressButton('Confirmar persona');
     assert.deepEqual(confirmaciones(ui.calls)[0].body.ficha.observaciones, {adulto_responsable: 'Rosa Benítez'});
+  } finally { await ui.close(); }
+});
+
+test('Ficha (confirmar) #1441: un DNI con letras se queda escrito, no confirma y marca el campo con el mensaje', async () => {
+  const ui = await montarFicha(rutasDe());
+  try {
+    await ui.llenarMinimo();
+    await ui.press('Medicación crítica: No');
+    await ui.escribir('DNI', '4511122A');
+    assert.equal(ui.input('DNI').props.value, '4511122A', 'el campo muestra lo escrito, no 4511122');
+    await ui.pressButton('Confirmar persona');
+    assert.equal(confirmaciones(ui.calls).length, 0, 'con letras no se manda nada');
+    assert.ok(ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
+    await ui.escribir('DNI', '45.111.222');
+    assert.equal(ui.input('DNI').props.value, '45111222');
   } finally { await ui.close(); }
 });
 

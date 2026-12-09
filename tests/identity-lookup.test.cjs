@@ -38,6 +38,8 @@ test('Una fuente desconocida no se transforma silenciosamente en personas', asyn
   assert.equal(identity.isValidatedIdentity('scan'), true);
   assert.equal(identity.isValidatedIdentity('manual'), false);
   assert.equal(identity.identityKey('30.111.222', 'f'), identity.identityKey('30111222', 'F'));
+  // #1441: «3011122A» no es 3011122: con una letra la clave no coincide con la de ningún DNI (no hereda su bloqueo).
+  assert.notEqual(identity.identityKey('3011122A', 'F'), identity.identityKey('3011122', 'F'));
 });
 test('Con ruta y orígenes propios (Emergencia) consulta esa ruta y valida contra esos orígenes', async () => {
   const {identity, setFetch} = await setup();

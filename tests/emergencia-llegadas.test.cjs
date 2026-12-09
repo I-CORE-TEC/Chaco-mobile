@@ -165,12 +165,12 @@ test('buscar: GET a /dispositivos/{id}/buscar/?dni= con el token de la sesión; 
 
 test('buscar: un DNI inválido no pide nada; 400 VALIDACION `dni` va al campo', async () => {
   const {r, l, sesion} = await preparar();
-  const calls = router(r, () => response(400, {code: 'VALIDACION', detail: 'Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.', dni: ['Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.']}));
+  const calls = router(r, () => response(400, {code: 'VALIDACION', detail: 'Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).', dni: ['Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).']}));
   igual((await clasificacion(l.buscar(sesion, 7, '123'))).errores, {dni: [l.DNI_INVALIDO]});
   assert.equal(calls.length, 0);
   const c = await clasificacion(l.buscar(sesion, 7, '1234567'));
   assert.equal(c.tipo, 'validacion');
-  igual(c.errores, {dni: ['Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.']});
+  igual(c.errores, {dni: ['Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).']});
 });
 
 test('buscar: 429 con Retry-After es `espera` con los ms; 404 y 403 SIN_MODULO (re-pide el perfil)', async () => {
@@ -566,4 +566,13 @@ test('Cambio 553: el selector del adulto responsable ofrece solo a los adultos, 
   igual(l.adultosParaElegir([], 2), []);
   igual(l.adultosParaElegir(null, 2), []);
   igual(l.adultosParaElegir(l.normalizarIntegrantes({...INTEGRANTES, integrantes: [FILA(1), FILA(2)]}).integrantes, 2), [], 'sin adultos: texto libre');
+});
+
+test('buscar (#1441): un DNI con letras no sale a la red: se rechaza en vez de buscar al 9000141', async () => {
+  const {r, l, sesion} = await preparar();
+  const calls = router(r, () => response(200, {}));
+  for (const dni of ['9000141A', '3O111222', '1234S678', 'abc']) {
+    igual((await clasificacion(l.buscar(sesion, 7, dni))).errores, {dni: [l.DNI_INVALIDO]});
+  }
+  assert.equal(calls.length, 0, 'ninguna consulta salió');
 });

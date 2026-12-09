@@ -18,7 +18,7 @@ import {
   borradorDeCompletar, esMenor, fichaAPlano, limpiarCondicionales, listaDeErroresFicha, ponerSecciones, recuperarSobre,
   seccionesCambiadas, seccionesIncompletas, validarCompletar, validarConfirmacion,
 } from '../utils/fichaEmergencia';
-import { cleanDigits } from '../utils/dni';
+import { tecleadoDniSinBorrar } from '../utils/dni';
 import { statusTones } from '../theme/statusBadges';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes, radii } from '../theme';
@@ -537,7 +537,7 @@ export default function EmergenciaFichaScreen({
       <Text style={etiqueta}>{`${titulo}${obligatorio ? ' *' : ''}`}</Text>
       <TextInput value={plano[campo] ?? ''} editable={!fijo} multiline={area} maxLength={MAXIMOS[campo]}
         keyboardType={teclado} accessibilityLabel={titulo} placeholder={placeholder} placeholderTextColor={theme.colors.textSoft}
-        onChangeText={(valor) => cambiar({ [campo]: campo === 'dni' ? cleanDigits(valor).slice(0, 8) : valor })}
+        onChangeText={(valor) => cambiar({ [campo]: campo === 'dni' ? tecleadoDniSinBorrar(valor) : valor })}
         style={caja(campo, area ? styles.areaTexto : null)} />
       {errorCampo(campo)}
     </View>

@@ -6,7 +6,7 @@
 // La pantalla trabaja con la ficha **aplanada** ({campo: valor}): los nombres de campo no se repiten
 // entre secciones, y el «sin datos» de una sección es `<seccion>_sin_datos`. Al mandar se vuelve a
 // armar anidada, con solo lo respondido (una pregunta sin responder no se manda; `false` sí).
-import { cleanDigits, isValidDni } from '../utils/dni';
+import { MENSAJE_DNI_INVALIDO, cleanDigits, dniBienEscrito, isValidDni } from '../utils/dni';
 import { errorDeTelefono } from '../utils/telefono';
 
 export const FICHA_VERSION = 1;
@@ -252,7 +252,7 @@ export const seccionDesdePlano = (plano, seccion) => {
     }
     if (vacio(valor)) return;
     if (tipo === FECHA) armada[campo] = fechaIso(valor) || String(valor).trim();
-    else if (campo === 'dni') armada[campo] = cleanDigits(valor) || String(valor).trim();
+    else if (campo === 'dni') armada[campo] = dniBienEscrito(valor) ? cleanDigits(valor) : String(valor).trim();
     else armada[campo] = String(valor).trim();
   });
   return armada;
@@ -327,7 +327,7 @@ export const seccionesIncompletas = (plano) => SECCIONES_OPCIONALES
 export const TEXTOS_FICHA = {
   parentesco: 'Falta: parentesco con quien responde por la familia.',
   parentesco_otro: 'Con el parentesco «Otro», indicá cuál.',
-  dni: 'Sin un número de DNI válido (7 u 8 dígitos) no se puede confirmar a la persona con cama.',
+  dni: MENSAJE_DNI_INVALIDO,
   pregunta: (rotulo) => `Falta: avisos de salud · respondé sí o no a ${rotulo}.`,
   medicacion_critica_nombre: 'Falta: avisos de salud · qué medicación crítica toma.',
   medicacion_critica_tiene_dosis: 'Falta: avisos de salud · si tiene dosis de la medicación.',

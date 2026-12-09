@@ -92,7 +92,7 @@ test('DNI como el back (#1299): tecleado solo dígitos hasta 8, con puntos al mo
   assert.equal(d.formatDni('49.103.788'), '49.103.788');
   assert.equal(d.formatDni('123'), '123');
   assert.equal(d.formatDni(''), '');
-  assert.equal(d.MENSAJE_DNI_INVALIDO, 'Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.');
+  assert.equal(d.MENSAJE_DNI_INVALIDO, 'Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).');
   assert.deepEqual([6, 7, 8, 9].map((n) => d.isValidDni('1'.repeat(n))), [false, true, true, false]);
 });
 
@@ -107,4 +107,28 @@ test('sugerencias: la pausa respeta Retry-After y se filtra en el cliente cuando
   assert.equal(dni.sugerenciasDesdeLaPrevia({...previa, hay_mas: true}, '491037'), null);
   assert.equal(dni.sugerenciasDesdeLaPrevia(previa, '49104'), null, 'otro prefijo: hay que pedir');
   assert.equal(dni.sugerenciasDesdeLaPrevia(null, '49103'), null);
+});
+
+test('DNI escrito por una persona (#1441): letras u otros caracteres se rechazan, separadores se aceptan', async () => {
+  const d = await cargar();
+  for (const malo of ['9000141A', '3O111222', '1234S678', 'abc', '', '   ', '12/345/678', '+1234567', '12.345.678a', '123', '123456789']) {
+    assert.equal(d.dniBienEscrito(malo) && d.dniIngresadoValido(malo), false, `${malo} se rechaza`);
+    assert.equal(d.isValidDni(malo), false, `isValidDni(${malo})`);
+  }
+  for (const bueno of ['12.345.678', '12 345 678', '12-345-678', '1234567', '12345678', 12345678]) {
+    assert.equal(d.dniIngresadoValido(bueno), true, `${bueno} se acepta`);
+    assert.equal(d.isValidDni(bueno), true);
+  }
+  assert.equal(d.dniBienEscrito('123'), true, 'bien escrito aunque corto');
+  assert.equal(d.dniBienEscrito('9000141A'), false);
+  assert.equal(d.dniBienEscrito(''), false);
+  assert.equal(d.dniIngresadoValido('123'), false, 'por largo');
+  assert.equal(d.cleanDigits('12-345-678'), '12345678', 'lo que se manda sigue siendo solo dígitos');
+  // Al tipear: con letras el texto queda como lo escribió (no se borra en silencio); sin letras se limpia como antes.
+  assert.equal(d.tecleadoDniSinBorrar('9000141A'), '9000141A');
+  assert.equal(d.tecleadoDniSinBorrar('3O111222'), '3O111222');
+  assert.equal(d.tecleadoDniSinBorrar('12.345.678'), '12345678');
+  assert.equal(d.tecleadoDniSinBorrar('12-345-678'), '12345678');
+  assert.equal(d.tecleadoDniSinBorrar('123456789'), '12345678');
+  assert.equal(d.tecleadoDniSinBorrar(''), '');
 });

@@ -175,6 +175,9 @@ test('Alta en la app: nombre, apellido, DNI, sexo y fecha de nacimiento son obli
   assert.deepEqual(plano(servicio.validarPersonaNueva(ok)), {});
   assert.ok(servicio.validarPersonaNueva({...ok, sexo: 'Z'}).sexo);
   assert.ok(servicio.validarPersonaNueva({...ok, dni: '123'}).dni);
+  // #1441: con letras se rechaza (antes «4011122A» pasaba como 4011122); con puntos o guiones se acepta.
+  for (const malo of ['4011122A', '4O111222', 'abc']) assert.deepEqual(plano(servicio.validarPersonaNueva({...ok, dni: malo}).dni), ['Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'], malo);
+  for (const bueno of ['40.111.222', '40-111-222', '40 111 222']) assert.equal(servicio.validarPersonaNueva({...ok, dni: bueno}).dni, undefined, bueno);
   assert.ok(servicio.validarPersonaNueva({...ok, fecha_nacimiento: '31/02/1990'}).fecha_nacimiento);
   assert.ok(servicio.validarPersonaNueva({...ok, fecha_nacimiento: '01/01/2999'}).fecha_nacimiento, 'no futura');
 });
@@ -257,6 +260,20 @@ test('Persona alojada: muestra el mensaje y no deja seguir', async () => {
     await ui.pressButton('Buscar');
     assert.ok(ui.labels().includes(mensaje));
     assert.ok(!ui.button('Continuar'), 'no hay Continuar');
+  } finally { await ui.close(); }
+});
+
+test('Ingreso (#1441): un DNI con letras no busca, se queda escrito y muestra el mensaje en el campo', async () => {
+  const ui = await montar();
+  try {
+    await ui.escribir('DNI de la persona', '3011122A');
+    assert.equal(ui.input('DNI de la persona').props.value, '3011122A', 'el campo muestra lo escrito');
+    await ui.pressButton('Buscar');
+    assert.equal(ui.calls.length, 0, 'con letras no se llama a la API');
+    assert.ok(ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
+    await ui.escribir('DNI de la persona', '30-111-222');
+    await ui.pressButton('Buscar');
+    assert.equal(ui.calls[0].url, '/api/emergencia/dispositivos/7/ingreso/persona/?dni=30111222', 'con guiones sí, mandando solo dígitos');
   } finally { await ui.close(); }
 });
 

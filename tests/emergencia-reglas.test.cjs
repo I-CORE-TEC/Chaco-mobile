@@ -229,7 +229,7 @@ test('filtrarLocalidades: sin acentos, primero las que empiezan con lo escrito, 
 test('la consulta busca solo por DNI: el sexo se exige únicamente en la segunda pasada, con el mensaje del backoffice (#1301, #1299)', async () => {
   const r = await cargar();
   assert.deepEqual(plano(r.validarConsulta({dni: '30111222'})), {});
-  assert.deepEqual(plano(r.validarConsulta({dni: '30111'})), {dni: ['Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.']});
+  assert.deepEqual(plano(r.validarConsulta({dni: '30111'})), {dni: ['Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).']});
   assert.ok(r.validarConsulta({dni: '30111222'}, {conSexo: true}).sexo);
   assert.deepEqual(plano(r.validarConsulta({dni: '30111222', sexo: 'f'}, {conSexo: true})), {});
 });
