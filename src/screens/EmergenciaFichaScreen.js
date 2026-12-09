@@ -15,7 +15,7 @@ import {
 } from '../services/emergenciaLlegadas';
 import {
   ESQUEMA_FICHA, MAXIMOS, NIVELES_EDUCATIVOS, PARENTESCOS, PREGUNTAS_CRITICAS, ROTULOS_SECCION, SECCIONES_OPCIONALES, SEXOS_FICHA,
-  borradorDeCompletar, esMenor, fichaAPlano, limpiarCondicionales, listaDeErroresFicha, ponerSecciones, recuperarSobre,
+  borradorDeCompletar, dniGuardadoDe, esMenor, fichaAPlano, limpiarCondicionales, listaDeErroresFicha, ponerSecciones, recuperarSobre,
   seccionesCambiadas, seccionesIncompletas, validarCompletar, validarConfirmacion,
 } from '../utils/fichaEmergencia';
 import { tecleadoDniSinBorrar } from '../utils/dni';
@@ -90,8 +90,8 @@ export default function EmergenciaFichaScreen({
   const montado = useRef(true);
   const planoRef = useRef(null);
   planoRef.current = plano;
-  // El DNI que el servidor ya tenía de esta persona: si vuelve intacto no se frena (decisión del PM; el back lo acepta).
-  const dniGuardado = persona?.ficha ? fichaAPlano(persona.ficha).dni ?? null : null;
+  // El DNI que el servidor ya tenía del RESPONSABLE: si vuelve intacto no se frena (decisión del PM; el back solo lo exime a él).
+  const dniGuardado = dniGuardadoDe(persona);
   const sesionRef = useRef(null);
   const personaRef = useRef(null);
   personaRef.current = persona;
