@@ -94,7 +94,12 @@ test('ficha: el DNI legado solo se exime al responsable; un integrante común co
   assert.equal(f.dniGuardadoDe(integrante), null, 'integrante no responsable');
   assert.equal(f.dniGuardadoDe(responsable), '3011122A', 'responsable');
   assert.equal(f.dniGuardadoDe(null), null);
-  const v = (persona) => f.validarConfirmacion({...MINIMO, dni: '3011122A'}, {plazaId: 41, hoy: HOY, dniGuardado: f.dniGuardadoDe(persona)}).dni;
+  // Como el back: se tolera responsable.dni, no el dni de la ficha precargada si difiere.
+  const responsableDistinto = {...FILA(1), responsable: {id: 7, nombre: 'Pérez, Ana', dni: '3011122A'}, ficha: {datos_personales: {dni: '3011122B'}}};
+  assert.equal(f.dniGuardadoDe(responsableDistinto), '3011122A', 'responsable.dni, no el de la ficha');
+  const vDistinto = f.validarConfirmacion({...MINIMO, dni: '3011122B'}, {plazaId: 41, hoy: HOY, dniGuardado: f.dniGuardadoDe(responsableDistinto)}).dni;
+  assert.ok(vDistinto, 'el dni de la ficha (distinto de responsable.dni) ya no se tolera');
+  const v =(persona) => f.validarConfirmacion({...MINIMO, dni: '3011122A'}, {plazaId: 41, hoy: HOY, dniGuardado: f.dniGuardadoDe(persona)}).dni;
   assert.ok(v(integrante), 'integrante: error de dni');
   assert.equal(v(responsable), undefined, 'responsable: tolerado');
 });

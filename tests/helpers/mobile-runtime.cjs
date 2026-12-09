@@ -6,6 +6,8 @@ const { DatabaseSync } = require('node:sqlite');
 const { transformSync } = require('@babel/core');
 
 // Babel es lo caro de cada setup(): se transpila una vez por archivo y no en cada test.
+// Solo texto transpilado; nunca cachear module.exports ni módulos evaluados (cada test evalúa en su
+// propio contexto vm con sus mocks).
 const transpilados = new Map();
 function transpilarServicio(filename) {
   if (!transpilados.has(filename)) {
