@@ -24,6 +24,8 @@ const text = node => node.children.map(value => typeof value === 'string' ? valu
 const esperar = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 const plano = valor => JSON.parse(JSON.stringify(valor ?? null));
 
+// Solo texto transpilado; nunca cachear module.exports ni módulos evaluados (cada test evalúa en su
+// propio contexto vm con sus mocks).
 const puros = new Map();
 function loadPure(relative) {
   if (!puros.has(relative)) {
@@ -37,6 +39,8 @@ function loadPure(relative) {
 }
 
 // Babel es lo caro de cada montaje (~2 s por test en el runner): se transpila una vez por archivo.
+// Solo texto transpilado; nunca cachear module.exports ni módulos evaluados (cada test evalúa en su
+// propio contexto vm con sus mocks).
 const transpilados = new Map();
 function transpilar(filename) {
   if (!transpilados.has(filename)) {
