@@ -94,6 +94,7 @@ async function baseMocks() {
     '../components/CameraModal': {__esModule: true, default: 'CameraModal'},
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
     '../utils/emergencia': runtime.load('../utils/emergencia'),
+    '../utils/cantidad': runtime.load('../utils/cantidad'),
     '../utils/dni': runtime.load('../utils/dni'),
     '../utils/dates': runtime.dates,
     '../services/identityLookup': runtime.identity,

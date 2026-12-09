@@ -8,7 +8,7 @@ import { useToast } from '../context/ToastContext';
 import useCargaStock from '../hooks/useCargaStock';
 import useEnvioStock from '../hooks/useEnvioStock';
 import {
-  armarLineas, armarTraspaso, getDestinosTraspaso, getSaldo, hayErrores, postTraspaso, validarTraspaso,
+  armarLineas, armarTraspaso, getDestinosTraspaso, getSaldo, hayErrores, postTraspaso, textoLineas, validarTraspaso,
 } from '../services/stockApi';
 import { keyboardDismissModeFor } from '../utils/teclado';
 
@@ -65,7 +65,7 @@ export default function StockTraspasoScreen({ dispositivoId, edificioId, onListo
     setIntentado(true);
     if (hayErrores(validarTraspaso(datos))) return;
     const lineas = armarLineas(cantidades, insumos);
-    showAlert('Traspasar insumos', `Se pasan ${lineas.length} ${lineas.length === 1 ? 'insumo' : 'insumos'} a ${destino.edificio.nombre || destino.dispositivo.nombre}. Es inmediato: el destino no confirma, y no se puede deshacer desde la app.`, [
+    showAlert('Traspasar insumos', `Se pasan a ${destino.edificio.nombre || destino.dispositivo.nombre}:\n${textoLineas(lineas, insumos)}\nEs inmediato: el destino no confirma, y no se puede deshacer desde la app.`, [
       { text: 'Revisar', style: 'cancel' },
       { text: 'Traspasar', onPress: mandar },
     ]);

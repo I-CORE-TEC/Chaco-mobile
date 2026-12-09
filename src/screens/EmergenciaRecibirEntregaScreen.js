@@ -13,6 +13,7 @@ import {
   diferenciasDe, enviarRecepcion, errorDeCantidad, escucharRed, guardarRecepcion, hayConexion, textoDeDiferencia,
   textoDeDistinta, validarRecepcion, verificarRecepcion,
 } from '../services/emergenciaKits';
+import { textoCantidad } from '../utils/cantidad';
 import { aJpeg, liberarJpeg } from '../utils/jpeg';
 import { formatDate } from '../utils/dates';
 import { textoDeCode } from '../utils/emergencia';
@@ -446,7 +447,7 @@ export default function EmergenciaRecibirEntregaScreen({ entrega, dispositivoId 
               <View style={styles.fila}>
                 <View style={styles.flex}>
                   <Text style={etiqueta}>{linea.nombre}</Text>
-                  <Text style={ayuda}>{`Enviado: ${linea.enviada}${linea.unidad ? ` ${linea.unidad}` : ''}`}</Text>
+                  <Text style={ayuda}>{`Enviado: ${textoCantidad(linea.enviada, linea.unidad)}`}</Text>
                 </View>
                 <TextInput value={texto} onChangeText={(valor) => cambiarCantidad(item, valor)} editable={!bloqueada}
                   keyboardType="number-pad" maxLength={MAX_DIGITOS_CANTIDAD} accessibilityLabel={`Cantidad recibida de ${linea.nombre}`}

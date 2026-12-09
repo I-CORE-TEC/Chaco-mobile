@@ -8,7 +8,7 @@ import { useToast } from '../context/ToastContext';
 import useCargaStock from '../hooks/useCargaStock';
 import useEnvioStock from '../hooks/useEnvioStock';
 import {
-  MOTIVOS_AJUSTE, armarAjuste, getSaldo, hayErrores, postAjuste, textoCantidad, validarAjuste,
+  MOTIVOS_AJUSTE, armarAjuste, getSaldo, hayErrores, postAjuste, textoCantidad, textoInsumoCantidad, validarAjuste,
 } from '../services/stockApi';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes } from '../theme';
@@ -78,7 +78,7 @@ export default function StockAjusteScreen({ dispositivoId, edificioId, onListo, 
   if (cargando && !saldo) return <View style={styles.centro}><ActivityIndicator size="large" color={theme.colors.primary} accessibilityLabel="Cargando los insumos" /></View>;
   if (errorCarga && !saldo) return <View style={styles.centro}><ErrorPlazas mensaje={errorCarga.mensaje} onReintentar={recargar} /></View>;
 
-  const opcionesInsumo = insumos.map((i) => ({ id: i.item_id, texto: `${i.nombre} · ${textoCantidad(vistos[i.item_id] ?? i.saldo, i.unidad)}` }));
+  const opcionesInsumo = insumos.map((i) => ({ id: i.item_id, texto: textoInsumoCantidad(i.nombre, vistos[i.item_id] ?? i.saldo, i.unidad) }));
   const conDetalle = ['OTRO', 'CORRECCION_CARGA'].includes(motivo);
   return (
     <ScrollView style={{ flex: 1, backgroundColor: theme.colors.background }} contentContainerStyle={styles.content}

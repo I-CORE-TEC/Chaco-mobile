@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import CustomButton from '../components/CustomButton';
 import { ErrorPlazas } from '../components/PlazasUi';
@@ -8,8 +8,8 @@ import { useToast } from '../context/ToastContext';
 import useCargaStock from '../hooks/useCargaStock';
 import useEnvioStock from '../hooks/useEnvioStock';
 import {
-  SEXOS, armarEntrega, dniValido, armarLineas, clasificarErrorEscritura, getPersona, getSaldo, hayErrores, postEntrega, textoCantidad, textoEspera,
-  validarEntrega,
+  PAUSA_BUSQUEDA_DNI_MS, SEXOS, armarEntrega, dniLimpio, dniValido, momentoBusquedaDni, armarLineas, clasificarErrorEscritura, getPersona, getSaldo, hayErrores, postEntrega, textoEspera, textoInsumoCantidad,
+  textoLineas, validarEntrega,
 } from '../services/stockApi';
 import { formatDate } from '../utils/dates';
 import { keyboardDismissModeFor } from '../utils/teclado';
@@ -18,7 +18,8 @@ import { fontSizes } from '../theme';
 export const SIN_INSUMOS_CON_SALDO = 'Este edificio no tiene insumos con saldo para entregar.';
 const TEXTO_SIN_RED_PERSONA = 'Necesitás conexión para buscar a la persona.';
 
-// Stock · «Entregar a una persona» (§17.1 `entregas/`, §17 `persona/`). DNI → («Buscar persona»: nombre e historial) →
+// Stock · «Entregar a una persona» (§17.1 `entregas/`, §17 `persona/`). DNI → (se busca sola con 8 números, o con 7 tras una
+// pausa, una vez por DNI; «Buscar persona» reintenta: nombre e historial) →
 // sexo si la persona no está en el legajo → nombre y apellido si el Registro tampoco la tiene; con las cantidades por
 // insumo. Solo con conexión y sin cola: el `uuid_cliente` nace al abrir y se conserva en los reintentos (useEnvioStock).
 // Un SALDO_INSUFICIENTE muestra los saldos de ahora y deja todo lo cargado para corregir.
@@ -36,7 +37,6 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
   const [pideNombre, setPideNombre] = useState(false);
   const [buscando, setBuscando] = useState(false);
   const [avisoPersona, setAvisoPersona] = useState('');
-  const [esperaPersonaHasta, setEsperaPersonaHasta] = useState(0);
   const [rechazos, setRechazos] = useState({});
   const [erroresServidor, setErroresServidor] = useState({});
   const [intentado, setIntentado] = useState(false);
@@ -55,34 +55,93 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
   const erroresDe = (campo) => [...(erroresCliente[campo] ? [erroresCliente[campo]] : []), ...(erroresServidor[campo] || [])];
   const erroresCantidad = { ...(erroresCliente.cantidades || {}) };
 
+  // Búsqueda automática (#1435). `pedido` numera las consultas: cualquier cambio del DNI lo sube y la respuesta que
+  // vuelve con otro número (un DNI que ya no está en el campo) se descarta. `consultados` guarda, por DNI, el resultado
+  // DEFINITIVO de la consulta (persona del legajo, o «sin legajo: pedir sexo / nombre»): volver a cualquier DNI ya
+  // consultado restaura ese estado sin consultar (no gasta el tope SEC-25). Un error (sin red, 5xx, 429) no se guarda:
+  // el DNI se puede volver a consultar. La espera del 429 vive en un ref para que el temporizador de los 7 dígitos no
+  // lea un valor viejo. `enCurso` (DNI → promesa) evita pedir dos veces lo que ya está volando.
+  const pedido = useRef(0);
+  const pausa = useRef(null);
+  const consultados = useRef(new Map());
+  const enCurso = useRef(new Map());
+  const esperaPersonaHasta = useRef(0);
+  useEffect(() => () => { clearTimeout(pausa.current); pedido.current += 1; }, []);
+
+  const mostrar = (resultado) => {
+    setPersona(resultado.respuesta); setPideSexo(resultado.pideSexo); setPideNombre(resultado.pideNombre); setAvisoPersona(resultado.aviso);
+    setSexo(resultado.sexo);
+  };
+
+  // Una consulta a `persona/`. Devuelve { resultado } o { error } (ya clasificado) y no toca la pantalla: quien la pidió, o
+  // quien se engancha a ella mientras vuela (`enCurso`), decide si todavía vale. Lo definitivo entra en `consultados`.
+  const consultar = (dniBuscado, sexoBuscado) => {
+    const promesa = getPersona(dispositivoId, edificioId, { dni: dniBuscado, sexo: sexoBuscado }).then((respuesta) => {
+      // Sin legajo: el Registro necesita el sexo; si ya se mandó y tampoco, se pide nombre y apellido (alta mínima),
+      // y el sexo elegido se conserva: la entrega lo manda.
+      const resultado = { respuesta, pideSexo: false, pideNombre: false, aviso: '', sexo: '' };
+      if (!respuesta.persona && sexoBuscado) { Object.assign(resultado, { pideSexo: true, pideNombre: true, sexo: sexoBuscado, aviso: 'No figura en el Registro. Cargá su nombre y apellido para entregarle.' }); }
+      else if (!respuesta.persona) { Object.assign(resultado, { pideSexo: true, aviso: 'No está en el legajo. Elegí el sexo que figura en el DNI y buscá de nuevo, o cargá su nombre y apellido.' }); }
+      // La consulta ya se gastó: se guarda aunque el DNI haya cambiado mientras tanto.
+      consultados.current.set(dniBuscado, resultado);
+      return { resultado };
+    }, (e) => {
+      const error = clasificarErrorEscritura(e);
+      // El tope vale para quien sea el DNI: se anota aunque la respuesta haya llegado tarde.
+      if (error.tipo === 'espera' && error.espera) esperaPersonaHasta.current = Date.now() + error.espera;
+      return { error };
+    }).finally(() => { if (enCurso.current.get(dniBuscado) === promesa) enCurso.current.delete(dniBuscado); });
+    enCurso.current.set(dniBuscado, promesa);
+    return promesa;
+  };
+
+  // `unir`: la búsqueda sola de un DNI que ya está consultándose se engancha a esa consulta en vez de pedir otra.
+  const buscar = async (dniBuscado, sexoBuscado, unir = false) => {
+    const enVuelo = unir ? enCurso.current.get(dniBuscado) : null;
+    if (!enVuelo) {
+      const falta = esperaPersonaHasta.current - Date.now();
+      if (falta > 0) { setAvisoPersona(textoEspera(falta)); return; }
+    }
+    const mio = pedido.current + 1;
+    pedido.current = mio;
+    setBuscando(true);
+    setAvisoPersona('');
+    try {
+      const { resultado, error: c } = await (enVuelo || consultar(dniBuscado, sexoBuscado));
+      if (mio !== pedido.current) return;
+      if (resultado) mostrar(resultado);
+      else if (c.tipo === 'no_encontrado') onNoEncontrado?.();
+      else if (c.tipo === 'sin_modulo') onSinModulo?.(c.mensaje);
+      else if (c.tipo === 'espera' && c.espera) setAvisoPersona(textoEspera(c.espera));
+      else setAvisoPersona(c.tipo === 'sin_red' ? TEXTO_SIN_RED_PERSONA : c.mensaje);
+    } finally {
+      if (mio === pedido.current) setBuscando(false);
+    }
+  };
+
   const cambiarDni = (valor) => {
     setDni(valor);
+    clearTimeout(pausa.current);
+    pedido.current += 1;
+    setBuscando(false);
     // Otra persona: lo averiguado de la anterior no vale (las cantidades se conservan).
     setPersona(null); setPideSexo(false); setPideNombre(false); setAvisoPersona(''); setSexo(''); setNombre(''); setApellido('');
     setErroresServidor((previos) => ({ ...previos, dni: null }));
+    const momento = momentoBusquedaDni(valor);
+    const limpio = dniLimpio(valor);
+    if (!momento) return;
+    // DNI ya consultado (el último o uno anterior): no se repite, se vuelve a mostrar lo que dio.
+    if (consultados.current.has(limpio)) { mostrar(consultados.current.get(limpio)); return; }
+    // Siempre sin sexo: es un DNI nuevo, el sexo se pide después (y con el botón).
+    if (momento === 'ya') buscar(limpio, '', true);
+    else pausa.current = setTimeout(() => { if (!consultados.current.has(limpio)) buscar(limpio, '', true); }, PAUSA_BUSQUEDA_DNI_MS);
   };
 
   const buscarPersona = async () => {
     setIntentado(true);
     if (!dniValido(dni)) return;
-    const falta = esperaPersonaHasta - Date.now();
-    if (falta > 0) { setAvisoPersona(textoEspera(falta)); return; }
-    setBuscando(true);
-    setAvisoPersona('');
-    try {
-      const respuesta = await getPersona(dispositivoId, edificioId, { dni, sexo: pideSexo ? sexo : '' });
-      setPersona(respuesta);
-      if (respuesta.persona) { setPideSexo(false); setPideNombre(false); return; }
-      // Sin legajo: el Registro necesita el sexo; si ya se mandó y tampoco, se pide nombre y apellido (alta mínima).
-      if (pideSexo && sexo) { setPideNombre(true); setAvisoPersona('No figura en el Registro. Cargá su nombre y apellido para entregarle.'); } else { setPideSexo(true); setAvisoPersona('No está en el legajo. Elegí el sexo que figura en el DNI y buscá de nuevo, o cargá su nombre y apellido.'); }
-    } catch (e) {
-      const c = clasificarErrorEscritura(e);
-      if (c.tipo === 'no_encontrado') onNoEncontrado?.();
-      else if (c.tipo === 'sin_modulo') onSinModulo?.(c.mensaje);
-      else if (c.tipo === 'espera' && c.espera) { setEsperaPersonaHasta(Date.now() + c.espera); setAvisoPersona(textoEspera(c.espera)); } else setAvisoPersona(c.tipo === 'sin_red' ? TEXTO_SIN_RED_PERSONA : c.mensaje);
-    } finally {
-      setBuscando(false);
-    }
+    clearTimeout(pausa.current);
+    await buscar(dniLimpio(dni), pideSexo ? sexo : '');
   };
 
   const mandar = async () => {
@@ -105,7 +164,7 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
     setIntentado(true);
     if (hayErrores(validarEntrega(datos))) return;
     const lineas = armarLineas(cantidades, insumos);
-    showAlert('Entregar insumos', `Se descuentan ${lineas.length} ${lineas.length === 1 ? 'insumo' : 'insumos'} del stock de este edificio y se asientan a nombre del DNI ${dni.trim()}. No se puede deshacer desde la app.`, [
+    showAlert('Entregar insumos', `Se descuentan del stock de este edificio y se asientan a nombre del DNI ${dni.trim()}:\n${textoLineas(lineas, insumos)}\nNo se puede deshacer desde la app.`, [
       { text: 'Revisar', style: 'cancel' },
       { text: 'Entregar', onPress: mandar },
     ]);
@@ -142,9 +201,9 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
             <Text style={[styles.etiqueta, { color: theme.colors.text, fontFamily: typography.semibold }]}>Entregas anteriores</Text>
             {persona.historial.length === 0 ? <Text style={ayuda}>No recibió insumos antes.</Text> : null}
             {persona.historial.map((entrega, i) => (
-              <View key={`h${i}`} accessible accessibilityLabel={`${entrega.creado_en ? formatDate(entrega.creado_en, { includeTime: true }) : ''}, ${entrega.institucion}: ${entrega.lineas.map((l) => `${textoCantidad(l.cantidad, l.unidad)} de ${l.nombre}`).join(', ')}`}>
+              <View key={`h${i}`} accessible accessibilityLabel={`${entrega.creado_en ? formatDate(entrega.creado_en, { includeTime: true }) : ''}, ${entrega.institucion}: ${entrega.lineas.map((l) => textoInsumoCantidad(l.nombre, l.cantidad, l.unidad)).join(', ')}`}>
                 <Text style={sub}>{`${entrega.creado_en ? formatDate(entrega.creado_en, { includeTime: true }) : 'Sin fecha'} · ${entrega.institucion}`}</Text>
-                <Text style={ayuda}>{entrega.lineas.map((l) => `${textoCantidad(l.cantidad, l.unidad)} ${l.nombre}`).join(', ')}</Text>
+                <Text style={ayuda}>{entrega.lineas.map((l) => textoInsumoCantidad(l.nombre, l.cantidad, l.unidad)).join(', ')}</Text>
               </View>
             ))}
           </View>
