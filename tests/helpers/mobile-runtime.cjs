@@ -5,6 +5,18 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { transformSync } = require('@babel/core');
 
+// Babel es lo caro de cada setup(): se transpila una vez por archivo y no en cada test.
+const transpilados = new Map();
+function transpilarServicio(filename) {
+  if (!transpilados.has(filename)) {
+    transpilados.set(filename, transformSync(fs.readFileSync(filename, 'utf8'), {
+      filename, babelrc: false, configFile: false,
+      plugins: ['@babel/plugin-transform-modules-commonjs'],
+    }).code);
+  }
+  return transpilados.get(filename);
+}
+
 // Las claves de sesión que en nativo van a SecureStore.
 const CLAVES_SEGURAS = new Set(['becas_auth_token', 'user_data', 'user_id', 'modulo_activo']);
 
@@ -97,10 +109,7 @@ async function setup(platform = 'android', {secureStoreSeparado = false, mocks: 
     if (modules.has(name)) return modules.get(name);
     const file = `${name.replace(/^\.\//, '')}.js`;
     const filename = path.join(__dirname, '../../src/services', file);
-    const {code} = transformSync(fs.readFileSync(filename, 'utf8'), {
-      filename, babelrc: false, configFile: false,
-      plugins: ['@babel/plugin-transform-modules-commonjs'],
-    });
+    const code = transpilarServicio(filename);
     const module = {exports: {}};
     modules.set(name, module.exports);
     const requireMock = specifier => {
