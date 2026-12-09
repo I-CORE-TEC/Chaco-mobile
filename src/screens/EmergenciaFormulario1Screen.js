@@ -627,7 +627,7 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
         <View style={styles.fila}>
           <TextInput value={datos.dni} onChangeText={(texto) => cambiar({ dni: tecleadoDniSinBorrar(texto) })} maxLength={DNI_MAXLENGTH_TECLEADO}
             keyboardType="number-pad" inputMode="numeric" autoComplete="off" accessibilityLabel="DNI del responsable"
-            placeholder="Solo números" placeholderTextColor={theme.colors.textSoft} style={[...caja(['dni']), styles.flex]} />
+            placeholder="Ej.: 12.345.678" placeholderTextColor={theme.colors.textSoft} style={[...caja(['dni']), styles.flex]} />
           <CustomButton title="Escanear DNI" variant="secondary" iconLeft="scan-outline" onPress={abrirScanner} />
         </View>
         {errorCampo(['dni'])}

@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext';
 import {
   TEXTO_SIN_RED, accionarPlaza, accionesDeCama, intentarAccion, validarAccionPlaza,
 } from '../services/plazasAccionesApi';
+import { DNI_MAXLENGTH_TECLEADO } from '../utils/dni';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes, radii } from '../theme';
 
@@ -166,7 +167,7 @@ export default function PlazaAccionSheet({ plaza = null, modoInicial = null, onL
           {modo === 'reservar' || modo === 'prestar' ? (
             <>
               <Text style={etiqueta}>DNI de la persona *</Text>
-              <TextInput value={dni} onChangeText={setDni} editable={!enviando} keyboardType="number-pad" maxLength={12}
+              <TextInput value={dni} onChangeText={setDni} editable={!enviando} keyboardType="number-pad" maxLength={DNI_MAXLENGTH_TECLEADO}
                 accessibilityLabel="DNI de la persona" placeholderTextColor={theme.colors.textSoft} style={caja(errorDe('dni').length > 0)} />
               {mensajes(errorDe('dni'), 'dni')}
               <Text style={etiqueta}>{modo === 'prestar' ? 'Hasta * (DD/MM/AAAA)' : 'Hasta (DD/MM/AAAA)'}</Text>

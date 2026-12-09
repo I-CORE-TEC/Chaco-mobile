@@ -129,6 +129,9 @@ test('DNI escrito por una persona (#1441): letras u otros caracteres se rechazan
   assert.equal(d.tecleadoDniSinBorrar('3O111222'), '3O111222');
   assert.equal(d.tecleadoDniSinBorrar('12.345.678'), '12345678');
   assert.equal(d.tecleadoDniSinBorrar('12-345-678'), '12345678');
-  assert.equal(d.tecleadoDniSinBorrar('123456789'), '12345678');
+  assert.equal(d.tecleadoDniSinBorrar('123456789'), '123456789', 'más de 8 dígitos: no se recorta a otro DNI válido');
+  assert.equal(d.tecleadoDniSinBorrar('30.111.222.3'), '30.111.222.3');
+  assert.equal(d.dniIngresadoValido(d.tecleadoDniSinBorrar('30.111.222.3')), false);
+  assert.equal(d.tecleadoDniSinBorrar('1234567890123456'), '123456789012', 'tope de DNI_MAXLENGTH_TECLEADO');
   assert.equal(d.tecleadoDniSinBorrar(''), '');
 });

@@ -269,6 +269,7 @@ async function montar(pantalla, props, {r, s}) {
     'theme/statusBadges': {statusTones: new Proxy({}, {get: () => tono})},
     'utils/dates': {formatDate: v => String(v).slice(0, 10)},
     'utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
+    'utils/dni': {DNI_MAXLENGTH_TECLEADO: 12},
     'services/stockApi': s,
   };
   const Pantalla = cargarModulo(path.join(src, 'screens', pantalla + '.js'), mocks).default;

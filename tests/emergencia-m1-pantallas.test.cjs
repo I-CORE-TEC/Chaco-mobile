@@ -386,7 +386,7 @@ test('Formulario 1: el DNI solo admite números, hasta 8, y valida con el texto 
     await ui.escribir('DNI del responsable', '49.103.788');
     assert.equal(campo().props.value, '49103788', 'los puntos se limpian al tipear');
     await ui.escribir('DNI del responsable', '4910378899');
-    assert.equal(campo().props.value, '49103788', 'el largo máximo es el de un DNI');
+    assert.equal(campo().props.value, '4910378899', 'más de 8 dígitos: no se recorta a otro DNI válido, la validación lo rechaza');
     // #1441: una letra NO se borra en silencio: el campo muestra lo escrito, la búsqueda no sale y el aviso dice por qué.
     await ui.escribir('DNI del responsable', '9000141A');
     assert.equal(campo().props.value, '9000141A');

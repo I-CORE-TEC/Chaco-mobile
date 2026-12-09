@@ -12,6 +12,7 @@ import {
   textoLineas, validarEntrega,
 } from '../services/stockApi';
 import { formatDate } from '../utils/dates';
+import { DNI_MAXLENGTH_TECLEADO } from '../utils/dni';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes } from '../theme';
 
@@ -181,7 +182,7 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
       <Aviso mensaje={aviso} tono={['sin_red', 'espera'].includes(falla?.tipo) ? 'warning' : 'danger'} />
 
       <Tarjeta titulo="¿A quién?" ayuda="Se busca en el legajo; si no está, en el Registro con el sexo.">
-        <Campo etiqueta="DNI *" valor={dni} onCambiar={cambiarDni} errores={erroresDe('dni')} deshabilitado={enviando} teclado="number-pad" maxLength={12} />
+        <Campo etiqueta="DNI *" valor={dni} onCambiar={cambiarDni} errores={erroresDe('dni')} deshabilitado={enviando} teclado="number-pad" maxLength={DNI_MAXLENGTH_TECLEADO} />
         {pideSexo ? <Opciones etiqueta="Sexo *" opciones={SEXOS} elegida={sexo} onElegir={setSexo} deshabilitado={enviando} errores={erroresDe('sexo')} /> : null}
         {pideSexo || pideNombre ? (
           <>

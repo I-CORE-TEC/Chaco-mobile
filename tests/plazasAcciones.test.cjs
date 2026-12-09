@@ -88,6 +88,7 @@ async function entorno(rutas) {
     '../components/CustomButton': {__esModule: true, default: 'CustomButton'},
     '../components/FormInput': {__esModule: true, default: native.TextInput},
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
+    '../utils/dni': {DNI_MAXLENGTH_TECLEADO: 12},
     '../services/plazasAccionesApi': servicio,
   };
   return {runtime, calls, toasts, alerts, servicio, mocks};

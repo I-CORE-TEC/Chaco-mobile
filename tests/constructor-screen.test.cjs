@@ -255,9 +255,9 @@ test('DNI del apoderado: input numérico de 8 caracteres, error inline y bloqueo
     assert.equal(input().props.maxLength, 12, 'deja pegar «34.333.333» entero');
     assert.equal(input().props.inputMode, 'numeric');
     await renderer.act(async () => input().props.onChangeText('343.333.333'));
-    assert.equal(input().props.value, '34333333');
+    assert.equal(input().props.value, '343.333.333', 'más de 8 dígitos: se deja como está (no pasa a ser otro DNI) y la validación lo rechaza');
     await renderer.act(async () => input().props.onChangeText('343333333'));
-    assert.equal(input().props.value, '34333333');
+    assert.equal(input().props.value, '343333333');
     await renderer.act(async () => input().props.onChangeText('3433'));
     assert.ok(ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
     await ui.press('SIGUIENTE');

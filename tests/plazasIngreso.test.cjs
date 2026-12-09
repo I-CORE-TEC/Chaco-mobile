@@ -103,6 +103,7 @@ async function entorno(rutas) {
     '../components/formulario/CampoFormulario': {__esModule: true, default: CampoStub},
     '../components/formulario/GrupoFormulario': {__esModule: true, default: GrupoReal},
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
+    '../utils/dni': {DNI_MAXLENGTH_TECLEADO: 12},
     '../services/plazasAccionesApi': acciones,
     '../services/plazasIngresoApi': servicio,
     '../services/definicionFormulario': runtime.load('./definicionFormulario'),

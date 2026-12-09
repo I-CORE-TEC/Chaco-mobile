@@ -164,7 +164,7 @@ function ModalFirma({ field, inicial, onCancelar, onConfirmar }) {
             placeholderTextColor={theme.colors.textSoft} autoCapitalize="words" style={input} />
           <Text style={etiqueta}>DNI *</Text>
           <TextInput value={dni} onChangeText={(texto) => { setDni(tecleadoDniSinBorrar(texto)); setError(''); }}
-            accessibilityLabel="DNI de quien firma" placeholder="Solo números"
+            accessibilityLabel="DNI de quien firma" placeholder="Ej.: 12.345.678"
             keyboardType="number-pad" inputMode="numeric" maxLength={DNI_MAXLENGTH_TECLEADO} placeholderTextColor={theme.colors.textSoft} style={input} />
           {error ? (
             <Text accessibilityRole="alert" style={[styles.error, { color: theme.colors.danger, fontFamily: typography.medium }]}>{error}</Text>

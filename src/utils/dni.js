@@ -7,13 +7,14 @@ export const cleanDigits = (value = '') => String(value || '').replace(/\D/g, ''
 export const dniBienEscrito = (value = '') => /^[\d.\-\s]*$/.test(String(value ?? '')) && cleanDigits(value) !== '';
 export const dniIngresadoValido = (value = '') => dniBienEscrito(value) && /^\d{7,8}$/.test(cleanDigits(value));
 export const isValidDni = dniIngresadoValido;
-// Para los campos de DNI donde se tipea: mientras solo haya dígitos y separadores se limpia a dígitos (hasta 8, como
-// antes); si hay una letra u otro carácter el texto se deja como está —el usuario ve lo que escribió— y el error sale
-// al validar. `DNI_MAXLENGTH_TECLEADO` deja pegar «12.345.678» sin que el campo lo corte.
+// Para los campos de DNI donde se tipea: mientras solo haya dígitos y separadores (y no más de 8 dígitos) se limpia a
+// dígitos; si hay una letra, otro carácter o más de 8 dígitos el texto se deja como está —el usuario ve lo que escribió,
+// «30.111.222.3» no pasa a ser el DNI válido de otra persona— y el error sale al validar. `DNI_MAXLENGTH_TECLEADO` deja pegar «12.345.678» sin que el campo lo corte.
 export const DNI_MAXLENGTH_TECLEADO = 12;
 export const tecleadoDniSinBorrar = (value = '') => {
   const texto = String(value ?? '');
-  return !/^[\d.\-\s]*$/.test(texto) ? texto.slice(0, DNI_MAXLENGTH_TECLEADO) : cleanDigits(texto).slice(0, 8);
+  if (!/^[\d.\-\s]*$/.test(texto) || cleanDigits(texto).length > DNI_LARGO_MAXIMO) return texto.slice(0, DNI_MAXLENGTH_TECLEADO);
+  return cleanDigits(texto);
 };
 
 // Lo mismo que `core.dni` del back (`LARGOS_DNI_VALIDOS`, `MENSAJE_DNI_INVALIDO`, `normalizar_dni`, `dni_valido`):

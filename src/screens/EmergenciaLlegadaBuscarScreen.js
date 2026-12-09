@@ -274,7 +274,7 @@ export default function EmergenciaLlegadaBuscarScreen({
         <Text accessibilityRole="header" style={[styles.titulo, { color: theme.colors.text, fontFamily: typography.bold }]}>{TITULO_BUSCAR}</Text>
         <Text style={ayuda}>{AYUDA_DNI}</Text>
         <TextInput value={dni} onChangeText={cambiarDni} keyboardType="number-pad" maxLength={DNI_MAXLENGTH_TECLEADO} accessibilityLabel="DNI"
-          placeholder="Solo números" placeholderTextColor={theme.colors.textSoft} returnKeyType="search" onSubmitEditing={tocarBuscar}
+          placeholder="Ej.: 12.345.678" placeholderTextColor={theme.colors.textSoft} returnKeyType="search" onSubmitEditing={tocarBuscar}
           style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface,
             borderColor: errorDni.length ? theme.colors.danger : theme.colors.border }]} />
         {errorDni.map((mensaje, indice) => (

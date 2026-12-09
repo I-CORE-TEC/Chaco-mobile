@@ -90,6 +90,8 @@ export default function EmergenciaFichaScreen({
   const montado = useRef(true);
   const planoRef = useRef(null);
   planoRef.current = plano;
+  // El DNI que el servidor ya tenía de esta persona: si vuelve intacto no se frena (decisión del PM; el back lo acepta).
+  const dniGuardado = persona?.ficha ? fichaAPlano(persona.ficha).dni ?? null : null;
   const sesionRef = useRef(null);
   const personaRef = useRef(null);
   personaRef.current = persona;
@@ -393,7 +395,7 @@ export default function EmergenciaFichaScreen({
   const tocarConfirmar = () => {
     if (enviandoRef.current || lectura) return;
     setIntentado(true);
-    const locales = validarConfirmacion(plano, { plazaId });
+    const locales = validarConfirmacion(plano, { plazaId, dniGuardado });
     if (Object.keys(locales).length) {
       const cantidad = Object.keys(locales).length;
       if (Object.keys(locales).some((campo) => CAMPOS_OPCIONALES_PLANOS.includes(campo))) setVerOpcionales(true);
@@ -484,7 +486,7 @@ export default function EmergenciaFichaScreen({
   const fijo = lectura || enviando;
   const errores = {
     ...erroresServidor,
-    ...(intentado && !lectura ? (modo === 'confirmar' ? validarConfirmacion(plano, { plazaId }) : validarCompletar(plano)) : {}),
+    ...(intentado && !lectura ? (modo === 'confirmar' ? validarConfirmacion(plano, { plazaId, dniGuardado }) : validarCompletar(plano)) : {}),
   };
   const errorDe = (campo) => errores[campo] || [];
   const errorCampo = (...campos) => campos.flatMap(errorDe).map((mensaje, indice) => (
@@ -681,7 +683,7 @@ export default function EmergenciaFichaScreen({
 
           <View style={tarjeta}>
             <Text accessibilityRole="header" style={tituloSeccion}>2. Datos personales</Text>
-            {texto('dni', 'DNI', { obligatorio: true, teclado: 'number-pad', placeholder: 'Solo números' })}
+            {texto('dni', 'DNI', { obligatorio: true, teclado: 'number-pad', placeholder: 'Ej.: 12.345.678' })}
             <Text style={ayuda}>{TEXTO_LEGAJO}</Text>
             {texto('nombre', 'Nombre')}
             {texto('apellido', 'Apellido')}

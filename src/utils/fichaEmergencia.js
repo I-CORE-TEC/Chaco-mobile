@@ -365,11 +365,15 @@ const validarTipos = (plano, secciones, errores, hoy) => {
 // respondidas (con el nombre y la dosis si hay medicación crítica), el adulto responsable si la fecha
 // cargada dice menor de 16, la cama, y los tipos y largos. Nombre, apellido, sexo y fecha NO bloquean
 // acá: si la persona ya tiene legajo el back los completa con el DNI; si no, los marca él (400 por campo).
-export const validarConfirmacion = (plano = {}, { plazaId = null, hoy = new Date() } = {}) => {
+// `dniGuardado`: el DNI que ya tenía la persona en el servidor al precargar. Al editar se tolera un DNI legado que
+// vuelve intacto (el back compara el texto crudo con strip, emergencia_confirmacion.py); tipeado o distinto, rige la regla.
+export const validarConfirmacion = (plano = {}, { plazaId = null, hoy = new Date(), dniGuardado = null } = {}) => {
   const errores = {};
   if (!plano.parentesco) agregar(errores, 'parentesco', TEXTOS_FICHA.parentesco);
   else if (plano.parentesco === 'OTRO' && vacio(plano.parentesco_otro)) agregar(errores, 'parentesco_otro', TEXTOS_FICHA.parentesco_otro);
-  if (!isValidDni(plano.dni)) agregar(errores, 'dni', TEXTOS_FICHA.dni);
+  const guardado = String(dniGuardado ?? '').trim();
+  const dniIntacto = guardado !== '' && String(plano.dni ?? '').trim() === guardado;
+  if (!dniIntacto && !isValidDni(plano.dni)) agregar(errores, 'dni', TEXTOS_FICHA.dni);
   PREGUNTAS_CRITICAS.forEach(({ clave, rotulo }) => {
     if (typeof plano[clave] !== 'boolean') agregar(errores, clave, TEXTOS_FICHA.pregunta(rotulo));
   });

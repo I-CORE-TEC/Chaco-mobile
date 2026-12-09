@@ -14,6 +14,7 @@ import {
 } from '../services/plazasIngresoApi';
 import { evaluarDiseno, problemasDelDiseno } from '../services/definicionFormulario';
 import { dniConPuntos } from '../services/plazasApi';
+import { DNI_MAXLENGTH_TECLEADO } from '../utils/dni';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes, radii } from '../theme';
 
@@ -283,7 +284,7 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
       <View style={tarjeta}>
         <Text style={etiqueta}>DNI de la persona *</Text>
         <TextInput value={dni} onChangeText={cambiarDni} editable={!ocupado} accessibilityLabel="DNI de la persona" keyboardType="numeric" inputMode="numeric"
-          maxLength={10} placeholderTextColor={theme.colors.textSoft} style={caja(erroresDni.length > 0 || errorDe('dni').length > 0)} />
+          maxLength={DNI_MAXLENGTH_TECLEADO} placeholderTextColor={theme.colors.textSoft} style={caja(erroresDni.length > 0 || errorDe('dni').length > 0)} />
         {mensajes([...erroresDni, ...errorDe('dni')], 'dni')}
         {!resultado ? <CustomButton title={esperando ? `Buscar en ${segundos} s` : 'Buscar'} size="L" iconLeft="search-outline" loading={buscando}
           disabled={ocupado || esperando} onPress={buscar} /> : null}

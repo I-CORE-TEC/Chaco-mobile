@@ -49,6 +49,8 @@ test('DNI de 7 u 8 números; nombre y apellido salvo persona confirmada', async 
   assert.equal(r.personaConfirmada({estado: 'encontrada', dni: '30111222', sexo: 'F'}, {dni: '30111222', sexo: 'F'}), true);
   assert.equal(r.personaConfirmada({estado: 'encontrada', dni: '30111222', sexo: 'F'}, {dni: '30111223', sexo: 'F'}), false);
   assert.equal(r.personaConfirmada({estado: 'encontrada', dni: '30111222', sexo: 'F'}), false);
+  assert.equal(r.personaConfirmada({estado: 'encontrada', dni: '3011122', sexo: 'F'}, {dni: '3011122A', sexo: 'F'}), false, 'una letra agregada deja de ser la misma persona (#1441)');
+  assert.equal(r.personaConfirmada({estado: 'encontrada', dni: '3011122', sexo: 'F'}, {dni: '3.011.122', sexo: 'F'}), true);
   assert.equal(r.ETIQUETAS.fotos, 'Fotos');
   assert.deepEqual(plano(Object.keys(r.validarConsulta({dni: '30111222', sexo: 'f'}))), []);
   assert.deepEqual(plano(Object.keys(r.validarConsulta({dni: '30', sexo: 'X'}, {conSexo: true}))), ['dni', 'sexo']);
