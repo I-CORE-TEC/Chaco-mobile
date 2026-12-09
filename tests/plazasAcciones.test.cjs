@@ -88,6 +88,7 @@ async function entorno(rutas) {
     '../components/CustomButton': {__esModule: true, default: 'CustomButton'},
     '../components/FormInput': {__esModule: true, default: native.TextInput},
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
+    '../utils/dni': {DNI_MAXLENGTH_TECLEADO: 12},
     '../services/plazasAccionesApi': servicio,
   };
   return {runtime, calls, toasts, alerts, servicio, mocks};
@@ -194,6 +195,9 @@ test('Validación en el teléfono: prestar exige hasta, sacar de servicio exige 
   const {servicio} = await entorno(() => response(200, {}));
   assert.ok(servicio.validarAccionPlaza('prestar', {dni: '30123456'}).hasta);
   assert.ok(servicio.validarAccionPlaza('reservar', {dni: '12'}).dni);
+  // #1441: con letras se rechaza con el mensaje del DNI; con puntos o guiones se acepta.
+  for (const malo of ['3012345A', '3O123456']) assert.deepEqual(plano(servicio.validarAccionPlaza('reservar', {dni: malo}).dni), ['Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'], malo);
+  for (const bueno of ['30.123.456', '30-123-456']) assert.equal(servicio.validarAccionPlaza('reservar', {dni: bueno}).dni, undefined, bueno);
   assert.deepEqual(plano(servicio.validarAccionPlaza('reservar', {dni: '30123456', hasta: '01/01/2020'}).hasta), ['«Hasta» no puede ser anterior a hoy.']);
   assert.deepEqual(plano(servicio.validarAccionPlaza('reservar', {dni: '30123456'})), {});
   assert.ok(servicio.validarAccionPlaza('fuera_servicio', {motivo: ' '}).motivo);
@@ -412,6 +416,17 @@ test('Hoja: reservar manda dni sin desde y devuelve el mapa', async () => {
     assert.equal(post.url, '/api/emergencia/plazas/41/reservar/');
     assert.deepEqual(post.body, {dni: '30123456', motivo: 'Familia en camino'});
     assert.deepEqual(ui.listos, [MAPA]);
+  } finally { await ui.close(); }
+});
+
+test('Hoja (#1441): un DNI con letras no manda nada y muestra el mensaje', async () => {
+  const ui = await montarHoja(LIBRE);
+  try {
+    await ui.escribir('DNI de la persona', '3012345A');
+    await ui.pressButton('Reservar la cama');
+    assert.equal(ui.alerts.length, 0, 'no pide confirmar');
+    assert.equal(ui.calls.length, 0, 'con letras no se llama a la API');
+    assert.ok(ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
   } finally { await ui.close(); }
 });
 

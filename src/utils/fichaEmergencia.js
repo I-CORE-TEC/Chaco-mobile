@@ -6,7 +6,7 @@
 // La pantalla trabaja con la ficha **aplanada** ({campo: valor}): los nombres de campo no se repiten
 // entre secciones, y el «sin datos» de una sección es `<seccion>_sin_datos`. Al mandar se vuelve a
 // armar anidada, con solo lo respondido (una pregunta sin responder no se manda; `false` sí).
-import { cleanDigits, isValidDni } from '../utils/dni';
+import { MENSAJE_DNI_INVALIDO, cleanDigits, dniBienEscrito, isValidDni } from '../utils/dni';
 import { errorDeTelefono } from '../utils/telefono';
 
 export const FICHA_VERSION = 1;
@@ -252,7 +252,7 @@ export const seccionDesdePlano = (plano, seccion) => {
     }
     if (vacio(valor)) return;
     if (tipo === FECHA) armada[campo] = fechaIso(valor) || String(valor).trim();
-    else if (campo === 'dni') armada[campo] = cleanDigits(valor) || String(valor).trim();
+    else if (campo === 'dni') armada[campo] = dniBienEscrito(valor) ? cleanDigits(valor) : String(valor).trim();
     else armada[campo] = String(valor).trim();
   });
   return armada;
@@ -327,7 +327,7 @@ export const seccionesIncompletas = (plano) => SECCIONES_OPCIONALES
 export const TEXTOS_FICHA = {
   parentesco: 'Falta: parentesco con quien responde por la familia.',
   parentesco_otro: 'Con el parentesco «Otro», indicá cuál.',
-  dni: 'Sin un número de DNI válido (7 u 8 dígitos) no se puede confirmar a la persona con cama.',
+  dni: MENSAJE_DNI_INVALIDO,
   pregunta: (rotulo) => `Falta: avisos de salud · respondé sí o no a ${rotulo}.`,
   medicacion_critica_nombre: 'Falta: avisos de salud · qué medicación crítica toma.',
   medicacion_critica_tiene_dosis: 'Falta: avisos de salud · si tiene dosis de la medicación.',
@@ -365,11 +365,15 @@ const validarTipos = (plano, secciones, errores, hoy) => {
 // respondidas (con el nombre y la dosis si hay medicación crítica), el adulto responsable si la fecha
 // cargada dice menor de 16, la cama, y los tipos y largos. Nombre, apellido, sexo y fecha NO bloquean
 // acá: si la persona ya tiene legajo el back los completa con el DNI; si no, los marca él (400 por campo).
-export const validarConfirmacion = (plano = {}, { plazaId = null, hoy = new Date() } = {}) => {
+// `dniGuardado`: el DNI que ya tenía la persona en el servidor al precargar. Al editar se tolera un DNI legado que
+// vuelve intacto (el back compara el texto crudo con strip, emergencia_confirmacion.py); tipeado o distinto, rige la regla.
+export const validarConfirmacion = (plano = {}, { plazaId = null, hoy = new Date(), dniGuardado = null } = {}) => {
   const errores = {};
   if (!plano.parentesco) agregar(errores, 'parentesco', TEXTOS_FICHA.parentesco);
   else if (plano.parentesco === 'OTRO' && vacio(plano.parentesco_otro)) agregar(errores, 'parentesco_otro', TEXTOS_FICHA.parentesco_otro);
-  if (!isValidDni(plano.dni)) agregar(errores, 'dni', TEXTOS_FICHA.dni);
+  const guardado = String(dniGuardado ?? '').trim();
+  const dniIntacto = guardado !== '' && String(plano.dni ?? '').trim() === guardado;
+  if (!dniIntacto && !isValidDni(plano.dni)) agregar(errores, 'dni', TEXTOS_FICHA.dni);
   PREGUNTAS_CRITICAS.forEach(({ clave, rotulo }) => {
     if (typeof plano[clave] !== 'boolean') agregar(errores, clave, TEXTOS_FICHA.pregunta(rotulo));
   });

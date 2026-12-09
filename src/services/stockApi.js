@@ -12,6 +12,7 @@ import { verificarSinModulo } from './emergenciaPerfil';
 import { esSinModulo } from './sinModulo';
 import { textoCantidad, textoInsumoCantidad } from '../utils/cantidad';
 import { formatDate } from '../utils/dates';
+import { MENSAJE_DNI_INVALIDO, dniIngresadoValido } from '../utils/dni';
 
 export const BASE = '/api/emergencia/';
 const base = (dispositivoId, edificioId) => `${BASE}dispositivos/${encodeURIComponent(dispositivoId)}/edificios/${encodeURIComponent(edificioId)}/stock/`;
@@ -458,8 +459,9 @@ export const validarCantidades = (cantidades = {}, insumos = []) => {
 export const hayErrores = (errores) => Object.keys(errores || {}).some((clave) => (clave === 'cantidades'
   ? Object.keys(errores.cantidades || {}).length > 0 : !!errores[clave]));
 
-export const dniLimpio = (valor) => String(valor ?? '').replace(/[.\s]/g, '');
-export const dniValido = (valor) => /^\d{6,9}$/.test(dniLimpio(valor));
+// Se quitan solo los separadores (puntos, guiones, espacios): una letra se queda y el DNI no es válido (#1441).
+export const dniLimpio = (valor) => String(valor ?? '').replace(/[.\-\s]/g, '');
+export const dniValido = dniIngresadoValido;
 
 // «Entregar a una persona» busca sola al completar el DNI (#1435): con 8 números enseguida; con 7, tras una pausa de
 // escritura (puede faltar un dígito); con menos, nunca (un DNI parcial permitiría recorrer el padrón). Devuelve
@@ -473,7 +475,7 @@ export const momentoBusquedaDni = (valor) => {
 };
 export const validarEntrega = ({ dni, cantidades, insumos, pideSexo, sexo, pideNombre, nombre, apellido }) => {
   const errores = validarCantidades(cantidades, insumos);
-  if (!dniValido(dni)) errores.dni = 'Ingresá el DNI de la persona (solo números).';
+  if (!dniValido(dni)) errores.dni = MENSAJE_DNI_INVALIDO;
   // Alta mínima (§17.1): con nombre y apellido no hace falta el sexo.
   const conNombre = lleno(nombre) && lleno(apellido);
   // Un nombre suelto solo cuenta mientras la persona sigue sin encontrarse (pideSexo): si apareció, los campos se ocultan.

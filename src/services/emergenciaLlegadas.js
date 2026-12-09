@@ -8,7 +8,7 @@ import {
 } from './emergenciaApi';
 import { esSinModulo } from './sinModulo';
 import { CANTIDADES, datosDelCaso, datosIniciales, erroresDelServidor, validarCaso } from '../utils/emergencia';
-import { cleanDigits, isValidDni } from '../utils/dni';
+import { MENSAJE_DNI_INVALIDO, cleanDigits, isValidDni } from '../utils/dni';
 import { CAMPOS_FICHA, SECCIONES_OPCIONALES, fichaDesdePlano } from '../utils/fichaEmergencia';
 import { hayConexion } from './emergenciaKits';
 import {
@@ -44,7 +44,7 @@ export const TEXTO_SESION = 'La sesión venció: volvé a entrar.';
 export const TEXTO_ACEPTADA_ANTES = 'La derivación ya figura aceptada: seguís con los integrantes.';
 export const TEXTO_RECHAZADA_ANTES = 'La derivación ya no está pendiente: el caso figura de vuelta en la mesa.';
 export const TEXTO_UUID_EN_USO = 'Este pedido no se puede mandar: su identificador ya se usó en otro caso. Volvé a cargar los integrantes.';
-export const DNI_INVALIDO = 'Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.';
+export const DNI_INVALIDO = MENSAJE_DNI_INVALIDO;
 export const FALTA_MOTIVO = 'Elegí el motivo del rechazo.';
 export const FALTA_OBSERVACION = 'Con el motivo «Otro», contá qué pasó.';
 export const MAX_OBSERVACION = 500;
@@ -450,7 +450,8 @@ const conSesion = async (sesion, pedido, { timeoutMs, campos = [], exigeRed = tr
 // §13.2. Valida el DNI antes de pedir nada (un 400 `dni` igual se muestra en el campo).
 export const buscar = async (sesion, dispositivoId, dni) => {
   const limpio = cleanDigits(dni);
-  if (validarDni(limpio)) {
+  // Se valida lo escrito, no lo limpio: «9000141A» no es 9000141 (#1441).
+  if (validarDni(dni)) {
     throw crearError('VALIDACION_LOCAL', DNI_INVALIDO, { clasificacion: { tipo: 'validacion', mensaje: DNI_INVALIDO, errores: { dni: [DNI_INVALIDO] } } });
   }
   try {

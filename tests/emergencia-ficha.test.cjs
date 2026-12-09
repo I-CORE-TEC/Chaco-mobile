@@ -74,6 +74,18 @@ test('ficha: plano ↔ anidado; sin responder no va, `false` sí; fecha en AAAA-
   igual(f.fichaDesdePlano({}, ['educacion']), {educacion: {}});
 });
 
+test('ficha: un DNI legado guardado se tolera si vuelve intacto; tipeado o distinto, se rechaza (#1441)', async () => {
+  const {f} = await preparar();
+  const v = (plano, extra = {}) => f.validarConfirmacion({...MINIMO, ...plano}, {plazaId: 41, hoy: HOY, ...extra}).dni;
+  assert.equal(v({dni: '3011122A'}, {dniGuardado: '3011122A'}), undefined, 'precargado e intacto');
+  assert.equal(v({dni: ' 3011122A '}, {dniGuardado: '3011122A'}), undefined, 'con strip');
+  assert.ok(v({dni: '3011122A'}), 'tipeado en un alta');
+  assert.ok(v({dni: '3011122A'}, {dniGuardado: null}));
+  assert.ok(v({dni: '3011122B'}, {dniGuardado: '3011122A'}), 'distinto del guardado');
+  assert.ok(v({dni: '3011122A'}, {dniGuardado: ''}), 'guardado vacío no exime');
+  assert.equal(v({dni: '30111222'}, {dniGuardado: null}), undefined);
+});
+
 test('ficha: el mínimo bloquea lo que el back exige siempre; nombre, apellido, sexo y fecha los completa el legajo', async () => {
   const {f} = await preparar();
   const v = (plano, extra = {}) => Object.keys(f.validarConfirmacion(plano, {plazaId: 41, hoy: HOY, ...extra})).sort();

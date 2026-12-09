@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import TextInput from '../FormInput';
 import { useTheme } from '../../context/ThemeContext';
 import { fontSizes, radii } from '../../theme';
-import { errorDelCampo, esCampoEmail, esCampoDniApoderado } from '../../services/definicionFormulario';
+import { DNI_MAXLENGTH_TECLEADO, errorDelCampo, esCampoEmail, esCampoDniApoderado } from '../../services/definicionFormulario';
 import CampoFirma from './CampoFirma';
 
 export const parseOpciones = (options) => {
@@ -202,7 +202,7 @@ export default function CampoFormulario({
         value={String(value ?? '')}
         onChangeText={onChange}
         multiline={!isInteger && !isEmail && (tipo === 'TEXTAREA' || isObservationField)}
-        maxLength={isDni ? 8 : undefined}
+        maxLength={isDni ? DNI_MAXLENGTH_TECLEADO : undefined}
         keyboardType={isEmail ? 'email-address' : isInteger || isDni ? 'numeric' : 'default'}
         inputMode={isEmail ? 'email' : isInteger || isDni ? 'numeric' : 'text'}
         autoCapitalize={isEmail ? 'none' : 'sentences'}

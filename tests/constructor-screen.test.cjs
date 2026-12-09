@@ -252,16 +252,23 @@ test('DNI del apoderado: input numérico de 8 caracteres, error inline y bloqueo
   try {
     await ui.press('AGREGAR PERSONA'); await ui.identify();
     const input = () => ui.tree.root.findAllByType('TextInput').find(n => n.props.accessibilityLabel === 'DNI del apoderado');
-    assert.equal(input().props.maxLength, 8);
+    assert.equal(input().props.maxLength, 12, 'deja pegar «34.333.333» entero');
     assert.equal(input().props.inputMode, 'numeric');
     await renderer.act(async () => input().props.onChangeText('343.333.333'));
-    assert.equal(input().props.value, '34333333');
+    assert.equal(input().props.value, '343.333.333', 'más de 8 dígitos: se deja como está (no pasa a ser otro DNI) y la validación lo rechaza');
     await renderer.act(async () => input().props.onChangeText('343333333'));
-    assert.equal(input().props.value, '34333333');
+    assert.equal(input().props.value, '343333333');
     await renderer.act(async () => input().props.onChangeText('3433'));
-    assert.ok(ui.labels().includes('Ingresá un DNI válido de 7 u 8 dígitos.'));
+    assert.ok(ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
     await ui.press('SIGUIENTE');
-    assert.ok(ui.alerts.some(args => args[0] === 'Revisá los datos' && args[1].includes('DNI del apoderado: Ingresá un DNI válido')));
+    assert.ok(ui.alerts.some(args => args[0] === 'Revisá los datos' && args[1].includes('DNI del apoderado: Ingresá un DNI de 7 u 8 números')));
+    // #1441: con letras el campo muestra lo escrito y se rechaza con el mismo mensaje (no pasa como 3433333).
+    ui.alerts.length = 0;
+    await renderer.act(async () => input().props.onChangeText('3433333A'));
+    assert.equal(input().props.value, '3433333A');
+    assert.ok(ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
+    await ui.press('SIGUIENTE');
+    assert.ok(ui.alerts.some(args => args[0] === 'Revisá los datos' && args[1].includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).')));
     await renderer.act(async () => input().props.onChangeText('34.333.333'));
     await ui.press('SIGUIENTE'); await ui.press('CONFIRMAR CASO');
     assert.equal(ui.submitted().apoderado_dni, '34333333');

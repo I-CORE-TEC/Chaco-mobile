@@ -1,7 +1,9 @@
 import { becasRequest } from './becasApi';
+import { cleanDigits, dniBienEscrito } from '../utils/dni';
 
 export const DECEASED_MESSAGE = 'La persona figura como fallecida en la Base de Personas';
-export const identityKey = (dni, sexo) => `${String(dni || '').replace(/\D/g, '')}:${String(sexo || '').trim().toUpperCase()}`;
+// Un DNI con letras (#1441) conserva el texto: no coincide con el de otra persona (por ejemplo, una bloqueada).
+export const identityKey = (dni, sexo) => `${dniBienEscrito(dni) ? cleanDigits(dni) : String(dni || '').trim()}:${String(sexo || '').trim().toUpperCase()}`;
 export const isValidatedIdentity = origin => ['padron', 'personas', 'scan'].includes(origin);
 
 export const RUTA_CONSULTA_BECAS = '/api/becas/personas/consultar/';

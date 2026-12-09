@@ -175,7 +175,7 @@ test('Formulario 1: sin datos no encola y muestra qué corregir, campo por campo
     assert.equal(ui.cola.calls.encolados.length, 0);
     const labels = ui.labels();
     assert.ok(labels.includes('Para corregir'));
-    for (const esperado of ['• Traslado: Elegí cómo llegó la familia.', '• DNI: Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.',
+    for (const esperado of ['• Traslado: Elegí cómo llegó la familia.', '• DNI: Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).',
       '• Nombre: Escribí el nombre del responsable.', '• Apellido: Escribí el apellido del responsable.',
       '• Dirección: Escribí la dirección o una referencia: es el mínimo para ubicar a la familia.']) {
       assert.ok(labels.includes(esperado), esperado);
@@ -383,15 +383,21 @@ test('Formulario 1: el DNI solo admite números, hasta 8, y valida con el texto 
     const campo = () => ui.input('DNI del responsable');
     assert.equal(campo().props.keyboardType, 'number-pad');
     assert.equal(campo().props.inputMode, 'numeric');
-    await ui.escribir('DNI del responsable', '49.103.788a');
-    assert.equal(campo().props.value, '49103788');
+    await ui.escribir('DNI del responsable', '49.103.788');
+    assert.equal(campo().props.value, '49103788', 'los puntos se limpian al tipear');
     await ui.escribir('DNI del responsable', '4910378899');
-    assert.equal(campo().props.value, '49103788', 'el largo máximo es el de un DNI');
+    assert.equal(campo().props.value, '4910378899', 'más de 8 dígitos: no se recorta a otro DNI válido, la validación lo rechaza');
+    // #1441: una letra NO se borra en silencio: el campo muestra lo escrito, la búsqueda no sale y el aviso dice por qué.
+    await ui.escribir('DNI del responsable', '9000141A');
+    assert.equal(campo().props.value, '9000141A');
+    await ui.pressButton('Buscar persona');
+    assert.ok(ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
+    assert.equal(ui.consultas.length, 0, 'con letras no consulta (9000141A no es 9000141)');
     await ui.escribir('DNI del responsable', 'abc-.');
-    assert.equal(campo().props.value, '');
+    assert.equal(campo().props.value, 'abc-.');
     await ui.escribir('DNI del responsable', '123456');
     await ui.pressButton('Buscar persona');
-    assert.ok(ui.labels().includes('Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.'));
+    assert.ok(ui.labels().includes('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
     assert.equal(ui.consultas.length, 0);
   } finally { await ui.close(); }
 });

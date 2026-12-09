@@ -36,7 +36,7 @@ import { becasRequest } from '../services/becasApi';
 import { designColors, fontSizes, radii } from '../theme';
 import { formatDate as formatAppDate, isDateTimeActive, formatDateTimeRange, closingSoonLabel } from '../utils/dates';
 import { keyboardDismissModeFor } from '../utils/teclado';
-import { cleanDigits, isValidDni, normalizeDateText, normalizeSex, parseDniCode } from '../utils/dni';
+import { DNI_MAXLENGTH_TECLEADO, MENSAJE_DNI_INVALIDO, cleanDigits, isValidDni, normalizeDateText, normalizeSex, parseDniCode, tecleadoDniSinBorrar } from '../utils/dni';
 
 const formatDate = (isoDate) => {
   return formatAppDate(isoDate, { includeTime: true });
@@ -294,7 +294,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
 
   const updateDniField = (key, value) => {
     if (renaperLoading) return;
-    const normalizedValue = key === 'dni_numero' ? cleanDigits(value).slice(0, 8) : value;
+    const normalizedValue = key === 'dni_numero' ? tecleadoDniSinBorrar(value) : value;
     const completesQrIdentity = pendingQrIdentity && key === 'dni_sexo';
     setDniForm((prev) => {
       const next = { ...prev, [key]: normalizedValue };
@@ -1172,7 +1172,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     if (!isValidDni(dniForm.dni_numero)) {
       showToast({
         type: 'error',
-        message: 'El DNI debe tener 7 u 8 numeros.',
+        message: MENSAJE_DNI_INVALIDO,
       });
       return;
     }
@@ -1181,7 +1181,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     if (!usesConstructor && isMinorDate(dniForm.fecha_nacimiento)) {
       if (!String(apoderadoForm.nombre || '').trim()) missing.push('Nombre del apoderado');
       if (!String(apoderadoForm.apellido || '').trim()) missing.push('Apellido del apoderado');
-      if (![7, 8].includes(cleanDigits(apoderadoForm.dni).length)) missing.push('DNI válido del apoderado');
+      if (!isValidDni(apoderadoForm.dni)) missing.push(`DNI del apoderado: ${MENSAJE_DNI_INVALIDO}`);
       if (!['F', 'M'].includes(normalizeSex(apoderadoForm.sexo))) missing.push('Sexo del apoderado');
       if (!String(apoderadoForm.fecha_nacimiento || '').trim()) missing.push('Fecha de nacimiento del apoderado');
     }
@@ -1329,7 +1329,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     if (!isValidDni(dniForm.dni_numero)) {
       showToast({
         type: 'error',
-        message: 'El DNI debe tener 7 u 8 números.',
+        message: MENSAJE_DNI_INVALIDO,
       });
       return;
     }
@@ -1546,7 +1546,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       const bound = usesConstructor ? vinculoDelCampo(field) : null;
       if (bound?.form === 'identidad') setDniForm(prev => ({ ...prev, [bound.key]: nextValue }));
       else if (bound?.form === 'contacto') setContactForm(prev => ({ ...prev, [bound.key]: nextValue }));
-      else if (bound?.form === 'apoderado') setApoderadoForm(prev => ({ ...prev, [bound.key]: esCampoDniApoderado(field) ? cleanDigits(nextValue).slice(0, 8) : nextValue }));
+      else if (bound?.form === 'apoderado') setApoderadoForm(prev => ({ ...prev, [bound.key]: esCampoDniApoderado(field) ? tecleadoDniSinBorrar(nextValue) : nextValue }));
       else setDynamicValues(prev => ({ ...prev, [field.id]: nextValue }));
     };
     return (
@@ -1632,9 +1632,9 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
                 <Text style={[styles.inputLabel, { color: theme.colors.text, fontFamily: typography.semibold }]}>DNI *</Text>
                 <TextInput
                   value={apoderadoForm.dni}
-                  onChangeText={(value) => setApoderadoForm((prev) => ({ ...prev, dni: cleanDigits(value).slice(0, 8) }))}
+                  onChangeText={(value) => setApoderadoForm((prev) => ({ ...prev, dni: tecleadoDniSinBorrar(value) }))}
                   keyboardType="number-pad"
-                  maxLength={8}
+                  maxLength={DNI_MAXLENGTH_TECLEADO}
                   style={[styles.textInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.surface }]}
                   placeholder="DNI del apoderado"
                   placeholderTextColor={theme.colors.textSoft}
@@ -1900,7 +1900,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
                 value={dniForm.dni_numero}
                 onChangeText={(value) => updateDniField('dni_numero', value)}
                 keyboardType="number-pad"
-                maxLength={8}
+                maxLength={DNI_MAXLENGTH_TECLEADO}
                 style={[styles.identityTextInput, { color: theme.colors.text, fontFamily: typography.semibold }]}
                 placeholder="Ej: 30111222"
                 placeholderTextColor={theme.colors.textSoft}

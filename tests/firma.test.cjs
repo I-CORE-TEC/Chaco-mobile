@@ -21,15 +21,20 @@ test('validación local: FIRMA obligatoria completa, incompleta y con DNI invál
   assert.match(api.errorDelCampo(requerida, null), /Falta la firma/);
   assert.match(api.errorDelCampo(requerida, {firmante: {nombre: 'Ana', dni: '30123456'}}), /^Falta la firma\.$/);
   assert.match(api.errorDelCampo(requerida, firma({firmante: {nombre: '  ', dni: '30123456'}})), /nombre y apellido/);
-  assert.match(api.errorDelCampo(requerida, firma({firmante: {nombre: 'Ana'}})), /DNI válido/);
-  for (const dni of ['123456', '123456789', '30.123.456', '3012345a']) {
-    assert.match(api.errorDelCampo(requerida, firma({firmante: {nombre: 'Ana', dni}})), /DNI válido/, dni);
+  const MENSAJE = 'Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).';
+  assert.equal(api.errorDelCampo(requerida, firma({firmante: {nombre: 'Ana'}})), MENSAJE);
+  // #1441: con letras se rechaza (no se borran); con puntos o guiones se acepta.
+  for (const dni of ['123456', '123456789', '3012345a', '3O123456', '9000141A']) {
+    assert.equal(api.errorDelCampo(requerida, firma({firmante: {nombre: 'Ana', dni}})), MENSAJE, dni);
+  }
+  for (const dni of ['30.123.456', '30-123-456', '30 123 456']) {
+    assert.equal(api.errorDelCampo(requerida, firma({firmante: {nombre: 'Ana', dni}})), '', dni);
   }
   // Opcional: vacía vale; a medias es error.
   assert.equal(api.errorDelCampo(opcional, ''), '');
   assert.equal(api.errorDelCampo(opcional, undefined), '');
   assert.match(api.errorDelCampo(opcional, {firmante: {nombre: 'Ana', dni: ''}}), /Falta la firma/);
-  assert.match(api.errorDelCampo(opcional, firma({firmante: {nombre: 'Ana', dni: '12'}})), /DNI válido/);
+  assert.match(api.errorDelCampo(opcional, firma({firmante: {nombre: 'Ana', dni: '12'}})), /7 u 8 números/);
   assert.equal(api.errorDelCampo(opcional, firma()), '');
 });
 

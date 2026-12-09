@@ -7,6 +7,7 @@ import { BASE, conVerificacion, fechaNacimientoIso, relevadoEnIso } from './emer
 import { hayRed } from './conectividad';
 import { esSinModulo } from './sinModulo';
 import { erroresDelServidor } from '../utils/emergencia';
+import { MENSAJE_DNI_INVALIDO, dniIngresadoValido } from '../utils/dni';
 
 export const RUTAS_PLAZAS = {
   motivosEgreso: `${BASE}motivos-egreso/`,
@@ -116,7 +117,7 @@ export const validarCambioPlaza = ({ plaza_id, motivo } = {}, { motivoOpcional =
 export const validarAccionPlaza = (accion, { dni, hasta, motivo } = {}) => {
   const errores = {};
   if (accion === 'reservar' || accion === 'prestar') {
-    if (soloDigitos(dni).length < 6) errores.dni = ['Escribí el DNI de la persona.'];
+    if (!dniIngresadoValido(dni)) errores.dni = [MENSAJE_DNI_INVALIDO];
     if (accion === 'prestar' && !presente(hasta)) errores.hasta = ['El préstamo necesita fecha «Hasta».'];
     if (presente(hasta)) {
       try {

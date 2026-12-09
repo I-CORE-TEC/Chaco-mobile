@@ -205,6 +205,14 @@ test('validación en el teléfono: DNI, cantidades, origen, destino y ajuste', a
   const ok = {dni: '30111222', cantidades: {12: '1'}, insumos};
   assert.equal(s.hayErrores(s.validarEntrega(ok)), false);
   assert.ok(s.validarEntrega({...ok, dni: '12'}).dni);
+  // #1441: un DNI con letras se rechaza (no se le borran); los guiones se aceptan; 6 y 9 dígitos ya no.
+  const MENSAJE = 'Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).';
+  for (const malo of ['9000141A', '3O111222', '1234S678', 'abc', '123456', '123456789']) assert.equal(s.validarEntrega({...ok, dni: malo}).dni, MENSAJE, malo);
+  for (const bueno of ['12-345-678', '12.345.678', '12 345 678', '1234567']) assert.equal(s.validarEntrega({...ok, dni: bueno}).dni, undefined, bueno);
+  assert.equal(s.dniValido('9000141A'), false);
+  assert.equal(s.dniLimpio('12-345-678'), '12345678');
+  assert.equal(s.momentoBusquedaDni('9000141A'), null, 'con letras no busca sola');
+  assert.equal(s.momentoBusquedaDni('12-345-678'), 'ya');
   assert.ok(s.validarEntrega({...ok, pideSexo: true}).sexo);
   assert.ok(s.validarEntrega({...ok, pideNombre: true, nombre: 'Ana'}).apellido);
   assert.ok(s.validarIngreso({cantidades: {12: '1'}, insumos}).origen);
@@ -261,6 +269,7 @@ async function montar(pantalla, props, {r, s}) {
     'theme/statusBadges': {statusTones: new Proxy({}, {get: () => tono})},
     'utils/dates': {formatDate: v => String(v).slice(0, 10)},
     'utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
+    'utils/dni': {DNI_MAXLENGTH_TECLEADO: 12},
     'services/stockApi': s,
   };
   const Pantalla = cargarModulo(path.join(src, 'screens', pantalla + '.js'), mocks).default;
@@ -516,6 +525,23 @@ test('Entregar (#1435): con 7 dígitos busca tras la pausa; con 6 o menos no bus
     await ui.escribir('DNI', '901112');
     await ui.hacer(() => esperar(base.s.PAUSA_BUSQUEDA_DNI_MS + 150));
     assert.equal(pedidos.length, 2, 'con 6 no busca ni después de una pausa');
+  } finally { await ui.close(); }
+});
+
+test('Entregar (#1441): un DNI con letras no busca solo ni con el botón, y muestra el mensaje (no le borra la letra)', async () => {
+  const base = await preparar();
+  const pedidos = servidorPersonas(base.r);
+  const ui = await montar('StockEntregaScreen', {}, base);
+  try {
+    await ui.escribir('DNI', '9000141A');
+    await ui.hacer(() => esperar(base.s.PAUSA_BUSQUEDA_DNI_MS + 150));
+    assert.equal(ui.campo('DNI').props.value, '9000141A', 'el campo muestra lo escrito');
+    assert.deepEqual(pedidos, [], 'con letras no busca sola');
+    await ui.tocar('Buscar persona');
+    assert.deepEqual(pedidos, [], 'ni con el botón');
+    assert.ok(ui.hay('Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).'));
+    await ui.escribir('DNI', '90-001-412');
+    assert.deepEqual(pedidos, ['90001412'], 'con guiones y 8 números sí busca, mandando solo dígitos');
   } finally { await ui.close(); }
 });
 

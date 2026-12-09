@@ -49,6 +49,8 @@ test('DNI de 7 u 8 números; nombre y apellido salvo persona confirmada', async 
   assert.equal(r.personaConfirmada({estado: 'encontrada', dni: '30111222', sexo: 'F'}, {dni: '30111222', sexo: 'F'}), true);
   assert.equal(r.personaConfirmada({estado: 'encontrada', dni: '30111222', sexo: 'F'}, {dni: '30111223', sexo: 'F'}), false);
   assert.equal(r.personaConfirmada({estado: 'encontrada', dni: '30111222', sexo: 'F'}), false);
+  assert.equal(r.personaConfirmada({estado: 'encontrada', dni: '3011122', sexo: 'F'}, {dni: '3011122A', sexo: 'F'}), false, 'una letra agregada deja de ser la misma persona (#1441)');
+  assert.equal(r.personaConfirmada({estado: 'encontrada', dni: '3011122', sexo: 'F'}, {dni: '3.011.122', sexo: 'F'}), true);
   assert.equal(r.ETIQUETAS.fotos, 'Fotos');
   assert.deepEqual(plano(Object.keys(r.validarConsulta({dni: '30111222', sexo: 'f'}))), []);
   assert.deepEqual(plano(Object.keys(r.validarConsulta({dni: '30', sexo: 'X'}, {conSexo: true}))), ['dni', 'sexo']);
@@ -229,7 +231,7 @@ test('filtrarLocalidades: sin acentos, primero las que empiezan con lo escrito, 
 test('la consulta busca solo por DNI: el sexo se exige únicamente en la segunda pasada, con el mensaje del backoffice (#1301, #1299)', async () => {
   const r = await cargar();
   assert.deepEqual(plano(r.validarConsulta({dni: '30111222'})), {});
-  assert.deepEqual(plano(r.validarConsulta({dni: '30111'})), {dni: ['Ingresá un DNI válido de 7 u 8 dígitos, sin puntos.']});
+  assert.deepEqual(plano(r.validarConsulta({dni: '30111'})), {dni: ['Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).']});
   assert.ok(r.validarConsulta({dni: '30111222'}, {conSexo: true}).sexo);
   assert.deepEqual(plano(r.validarConsulta({dni: '30111222', sexo: 'f'}, {conSexo: true})), {});
 });

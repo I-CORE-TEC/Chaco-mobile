@@ -1,5 +1,6 @@
 import { aplicar, estaVacio } from './condiciones';
 import { dateKey } from '../utils/dates';
+import { DNI_MAXLENGTH_TECLEADO, MENSAJE_DNI_INVALIDO, dniIngresadoValido, tecleadoDniSinBorrar } from '../utils/dni';
 
 // Solo con items cargados: un back que manda `items: []` (diseño sin armar) cae al
 // camino legacy (globales/requisitos) en vez de dejar el formulario vacío.
@@ -120,7 +121,8 @@ export const soloDigitos = value => String(value ?? '').replace(/\D/g, '');
 // firmó, en `firmante`. Al servidor el valor del campo viaja como { nombre, dni }.
 export const esCampoFirma = field => String(field?.tipo || '').toUpperCase() === 'FIRMA';
 export const llevaArchivo = field => ['ARCHIVO', 'FIRMA'].includes(String(field?.tipo || '').toUpperCase());
-export const DNI_FIRMANTE = /^\d{7,8}$/;
+// El DNI de quien firma o del apoderado se valida con la regla única de utils/dni (#1441): letras se rechazan, los separadores se aceptan.
+export { DNI_MAXLENGTH_TECLEADO, MENSAJE_DNI_INVALIDO, dniIngresadoValido, tecleadoDniSinBorrar };
 export const firmanteDe = value => ({
   nombre: String(value?.firmante?.nombre ?? '').trim(),
   dni: soloDigitos(value?.firmante?.dni),
@@ -134,7 +136,7 @@ export const errorFirma = (value, requerido = false) => {
   if (!tieneImagen(value) && !nombre && !dni) return requerido ? 'Falta la firma con el nombre y el DNI de quien firma.' : '';
   if (!tieneImagen(value)) return 'Falta la firma.';
   if (!nombre) return 'Falta el nombre y apellido de quien firma.';
-  if (!DNI_FIRMANTE.test(dni)) return 'Ingresá un DNI válido de 7 u 8 dígitos para quien firma.';
+  if (!dniIngresadoValido(dni)) return MENSAJE_DNI_INVALIDO;
   return '';
 };
 
@@ -147,9 +149,7 @@ export const errorDelCampo = (field, value) => {
   if (esCampoEmail(field) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value).trim())) {
     return 'Ingresá un correo electrónico válido, por ejemplo nombre@dominio.com.';
   }
-  if (esCampoDniApoderado(field) && !/^\d{7,8}$/.test(soloDigitos(value))) {
-    return 'Ingresá un DNI válido de 7 u 8 dígitos.';
-  }
+  if (esCampoDniApoderado(field) && !dniIngresadoValido(value)) return MENSAJE_DNI_INVALIDO;
   if (['INT', 'NUMERO'].includes(tipo) && !/^-?\d+$/.test(String(value).trim())) {
     return 'Ingresá un número entero, sin letras ni decimales.';
   }

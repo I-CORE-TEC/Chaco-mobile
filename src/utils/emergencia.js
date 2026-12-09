@@ -2,7 +2,7 @@
 // red. Las reglas autoritativas son las del back (contrato-app-emergencia §6): estas solo ayudan
 // a cargar bien antes de encolar. Las claves de los errores son las del contrato (las mismas que
 // devuelve el 400 VALIDACION), así la pantalla muestra igual un error local y uno del servidor.
-import { MENSAJE_DNI_INVALIDO, cleanDigits, isValidDni, normalizeDateText } from '../utils/dni';
+import { MENSAJE_DNI_INVALIDO, cleanDigits, dniBienEscrito, isValidDni, normalizeDateText } from '../utils/dni';
 import { errorDeTelefono } from '../utils/telefono';
 
 export const MAX_TRASLADO_OTRO = 120;
@@ -207,6 +207,7 @@ export const validarConsulta = ({ dni, sexo } = {}, { conSexo = false } = {}) =>
 // Un legajo se encuentra por DNI, que es único: su sexo lo pone el legajo y completarlo a mano después (legajo
 // sin sexo cargado) no lo vuelve otra persona. Base de Personas y el DNI escaneado sí dependen del sexo.
 export const mismaIdentidad = (consulta, datos = {}) => !!consulta
+  && dniBienEscrito(datos?.dni)
   && String(consulta.dni ?? '') === cleanDigits(datos?.dni)
   && (consulta.origen === 'legajo'
     || texto(consulta.sexo).toUpperCase() === texto(datos?.sexo).toUpperCase());
