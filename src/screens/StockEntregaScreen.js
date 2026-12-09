@@ -60,40 +60,57 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
   // DEFINITIVO de la consulta (persona del legajo, o «sin legajo: pedir sexo / nombre»): volver a cualquier DNI ya
   // consultado restaura ese estado sin consultar (no gasta el tope SEC-25). Un error (sin red, 5xx, 429) no se guarda:
   // el DNI se puede volver a consultar. La espera del 429 vive en un ref para que el temporizador de los 7 dígitos no
-  // lea un valor viejo.
+  // lea un valor viejo. `enCurso` (DNI → promesa) evita pedir dos veces lo que ya está volando.
   const pedido = useRef(0);
   const pausa = useRef(null);
   const consultados = useRef(new Map());
+  const enCurso = useRef(new Map());
   const esperaPersonaHasta = useRef(0);
   useEffect(() => () => { clearTimeout(pausa.current); pedido.current += 1; }, []);
 
   const mostrar = (resultado) => {
     setPersona(resultado.respuesta); setPideSexo(resultado.pideSexo); setPideNombre(resultado.pideNombre); setAvisoPersona(resultado.aviso);
+    setSexo(resultado.sexo);
   };
 
-  const buscar = async (dniBuscado, sexoBuscado) => {
-    const falta = esperaPersonaHasta.current - Date.now();
-    if (falta > 0) { setAvisoPersona(textoEspera(falta)); return; }
+  // Una consulta a `persona/`. Devuelve { resultado } o { error } (ya clasificado) y no toca la pantalla: quien la pidió, o
+  // quien se engancha a ella mientras vuela (`enCurso`), decide si todavía vale. Lo definitivo entra en `consultados`.
+  const consultar = (dniBuscado, sexoBuscado) => {
+    const promesa = getPersona(dispositivoId, edificioId, { dni: dniBuscado, sexo: sexoBuscado }).then((respuesta) => {
+      // Sin legajo: el Registro necesita el sexo; si ya se mandó y tampoco, se pide nombre y apellido (alta mínima),
+      // y el sexo elegido se conserva: la entrega lo manda.
+      const resultado = { respuesta, pideSexo: false, pideNombre: false, aviso: '', sexo: '' };
+      if (!respuesta.persona && sexoBuscado) { Object.assign(resultado, { pideSexo: true, pideNombre: true, sexo: sexoBuscado, aviso: 'No figura en el Registro. Cargá su nombre y apellido para entregarle.' }); }
+      else if (!respuesta.persona) { Object.assign(resultado, { pideSexo: true, aviso: 'No está en el legajo. Elegí el sexo que figura en el DNI y buscá de nuevo, o cargá su nombre y apellido.' }); }
+      // La consulta ya se gastó: se guarda aunque el DNI haya cambiado mientras tanto.
+      consultados.current.set(dniBuscado, resultado);
+      return { resultado };
+    }, (e) => {
+      const error = clasificarErrorEscritura(e);
+      // El tope vale para quien sea el DNI: se anota aunque la respuesta haya llegado tarde.
+      if (error.tipo === 'espera' && error.espera) esperaPersonaHasta.current = Date.now() + error.espera;
+      return { error };
+    }).finally(() => { if (enCurso.current.get(dniBuscado) === promesa) enCurso.current.delete(dniBuscado); });
+    enCurso.current.set(dniBuscado, promesa);
+    return promesa;
+  };
+
+  // `unir`: la búsqueda sola de un DNI que ya está consultándose se engancha a esa consulta en vez de pedir otra.
+  const buscar = async (dniBuscado, sexoBuscado, unir = false) => {
+    const enVuelo = unir ? enCurso.current.get(dniBuscado) : null;
+    if (!enVuelo) {
+      const falta = esperaPersonaHasta.current - Date.now();
+      if (falta > 0) { setAvisoPersona(textoEspera(falta)); return; }
+    }
     const mio = pedido.current + 1;
     pedido.current = mio;
     setBuscando(true);
     setAvisoPersona('');
     try {
-      const respuesta = await getPersona(dispositivoId, edificioId, { dni: dniBuscado, sexo: sexoBuscado });
-      // Sin legajo: el Registro necesita el sexo; si ya se mandó y tampoco, se pide nombre y apellido (alta mínima).
-      const resultado = { respuesta, pideSexo: false, pideNombre: false, aviso: '' };
-      if (!respuesta.persona && sexoBuscado) { resultado.pideNombre = true; resultado.aviso = 'No figura en el Registro. Cargá su nombre y apellido para entregarle.'; }
-      else if (!respuesta.persona) { resultado.pideSexo = true; resultado.aviso = 'No está en el legajo. Elegí el sexo que figura en el DNI y buscá de nuevo, o cargá su nombre y apellido.'; }
-      // La consulta ya se gastó: se guarda aunque el DNI haya cambiado mientras tanto.
-      consultados.current.set(dniBuscado, resultado);
+      const { resultado, error: c } = await (enVuelo || consultar(dniBuscado, sexoBuscado));
       if (mio !== pedido.current) return;
-      mostrar(resultado);
-    } catch (e) {
-      const c = clasificarErrorEscritura(e);
-      // El tope vale para quien sea el DNI: se anota aunque la respuesta haya llegado tarde.
-      if (c.tipo === 'espera' && c.espera) esperaPersonaHasta.current = Date.now() + c.espera;
-      if (mio !== pedido.current) return;
-      if (c.tipo === 'no_encontrado') onNoEncontrado?.();
+      if (resultado) mostrar(resultado);
+      else if (c.tipo === 'no_encontrado') onNoEncontrado?.();
       else if (c.tipo === 'sin_modulo') onSinModulo?.(c.mensaje);
       else if (c.tipo === 'espera' && c.espera) setAvisoPersona(textoEspera(c.espera));
       else setAvisoPersona(c.tipo === 'sin_red' ? TEXTO_SIN_RED_PERSONA : c.mensaje);
@@ -116,8 +133,8 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
     // DNI ya consultado (el último o uno anterior): no se repite, se vuelve a mostrar lo que dio.
     if (consultados.current.has(limpio)) { mostrar(consultados.current.get(limpio)); return; }
     // Siempre sin sexo: es un DNI nuevo, el sexo se pide después (y con el botón).
-    if (momento === 'ya') buscar(limpio, '');
-    else pausa.current = setTimeout(() => { if (!consultados.current.has(limpio)) buscar(limpio, ''); }, PAUSA_BUSQUEDA_DNI_MS);
+    if (momento === 'ya') buscar(limpio, '', true);
+    else pausa.current = setTimeout(() => { if (!consultados.current.has(limpio)) buscar(limpio, '', true); }, PAUSA_BUSQUEDA_DNI_MS);
   };
 
   const buscarPersona = async () => {

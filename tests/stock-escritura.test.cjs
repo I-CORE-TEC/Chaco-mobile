@@ -613,6 +613,51 @@ test('Entregar (#1435 ronda 2): «sin legajo, pedir sexo» también se restaura 
   } finally { await ui.close(); }
 });
 
+test('Entregar (#1435 ronda 3): si el Registro tampoco lo tiene, el sexo elegido se conserva, se manda y se restaura al volver al DNI', async () => {
+  const base = await preparar();
+  const enviados = servidor(base.r, {get: {[RUTA_SALDO + 'persona/']: {persona: null, historial: []}, [RUTA_SALDO]: SALDO()}, posts: [response(201, OPERACION())]});
+  const ui = await montar('StockEntregaScreen', {}, base);
+  try {
+    await ui.escribir('DNI', '30111222');
+    await ui.elegir('Sexo: Masculino');
+    await ui.tocar('Buscar persona');
+    assert.ok(ui.hay('No figura en el Registro'), 'el Registro tampoco: pide nombre y apellido');
+    assert.ok(ui.radio('Sexo: Masculino'), 'el selector de sexo no desaparece');
+    assert.equal(ui.radio('Sexo: Masculino').props.accessibilityState.checked, true, 'y sigue en M');
+    // Otro DNI y de vuelta: se restaura con el sexo, sin consultar.
+    await ui.escribir('DNI', '30111223');
+    await ui.escribir('DNI', '30111222');
+    assert.equal(ui.radio('Sexo: Masculino').props.accessibilityState.checked, true, 'restaurado con su sexo');
+    assert.ok(ui.campo('Nombre') && ui.campo('Apellido'));
+    await ui.escribir('Nombre', 'Ana');
+    await ui.escribir('Apellido', 'Paz');
+    await ui.escribir('Cantidad de Colchón (unidad)', '2');
+    await ui.confirmar('Entregar');
+    assert.equal(enviados.length, 1);
+    igual(enviados[0].cuerpo, {uuid_cliente: enviados[0].cuerpo.uuid_cliente, dni: '30111222', lineas: [{item_id: 12, cantidad: 2}], sexo: 'M', nombre: 'Ana', apellido: 'Paz'});
+  } finally { await ui.close(); }
+});
+
+test('Entregar (#1435 ronda 3): reescribir el DNI mientras su consulta sigue en vuelo no pide otra: se engancha a la primera', async () => {
+  const base = await preparar();
+  const soltar = {};
+  const pedidos = servidorPersonas(base.r, (dni) => new Promise(resolve => { soltar.ya = () => resolve(response(200, PERSONA_DE(dni))); }));
+  const ui = await montar('StockEntregaScreen', {}, base);
+  try {
+    await ui.escribir('DNI', '30111222');
+    await ui.escribir('DNI', '3011122');
+    await ui.escribir('DNI', '30111222');
+    assert.deepEqual(pedidos, ['30111222'], 'una sola consulta en vuelo');
+    assert.ok(ui.boton('Buscando…'), 'sigue mostrando que busca');
+    await ui.hacer(() => esperar(base.s.PAUSA_BUSQUEDA_DNI_MS + 150));
+    assert.equal(pedidos.length, 1, 'ni el de 7 cancelado ni otro del de 8');
+    await ui.hacer(() => soltar.ya());
+    assert.ok(ui.hay('Ana Paz'), 'la respuesta de la primera sirve a la segunda escritura');
+    assert.ok(ui.boton('Buscar persona'), 'terminó de buscar');
+    assert.equal(pedidos.length, 1);
+  } finally { await ui.close(); }
+});
+
 test('Entregar (#1435): sin legajo pide el sexo sin entrar en bucle; el 429 y los errores no se reintentan solos', async () => {
   const base = await preparar();
   const pedidos = servidorPersonas(base.r, (dni, n) => {
