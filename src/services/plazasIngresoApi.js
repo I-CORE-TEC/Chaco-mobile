@@ -3,7 +3,7 @@
 // de acá y clasifica el error con clasificarErrorPlaza (plazasAccionesApi), por status y `code`.
 import { becasRequest } from './becasApi';
 import { BASE, conVerificacion, fechaNacimientoIso } from './emergenciaApi';
-import { esCampoFirma, llevaArchivo } from './definicionFormulario';
+import { esCampoFirma, firmanteDe, llevaArchivo } from './definicionFormulario';
 import { MENSAJE_DNI_INVALIDO, dniIngresadoValido } from '../utils/dni';
 
 export const RUTAS_INGRESO = {
@@ -75,21 +75,23 @@ export const validarPersonaNueva = ({ dni, nombre, apellido, sexo, fecha_nacimie
 // ---- Formulario de ingreso ----
 // Archivos y firmas no se cargan desde la app en este paso (§18.2): el back ya omite los opcionales; si llegara
 // alguno, se saca de la definición para que el renderizador no lo dibuje.
-const sinArchivos = (items) => (Array.isArray(items) ? items : [])
-  .filter((item) => !(item?.tipo_item === 'campo' && llevaArchivo({ tipo: item.tipo })))
-  .map((item) => (Array.isArray(item?.items) ? { ...item, items: sinArchivos(item.items) } : item));
+// `conservarFirma`: el egreso sí dibuja los campos FIRMA (solo los ARCHIVO se sacan).
+const sinArchivos = (items, conservarFirma = false) => (Array.isArray(items) ? items : [])
+  .filter((item) => !(item?.tipo_item === 'campo' && llevaArchivo({ tipo: item.tipo }) && !(conservarFirma && esCampoFirma({ tipo: item.tipo }))))
+  .map((item) => (Array.isArray(item?.items) ? { ...item, items: sinArchivos(item.items, conservarFirma) } : item));
 
 // `{definicion, version, requiere_archivo}` → lo que dibuja la pantalla. Sin formulario: null.
-export const formularioDeIngreso = (respuesta) => {
+const formularioDe = (respuesta, conservarFirma) => {
   const f = respuesta?.formulario;
   if (!f || typeof f !== 'object') return null;
   const definicion = f.definicion && typeof f.definicion === 'object' ? f.definicion : {};
   return {
     version: f.version ?? definicion.version ?? null,
     requiereArchivo: f.requiere_archivo === true,
-    definicion: { ...definicion, items: sinArchivos(definicion.items) },
+    definicion: { ...definicion, items: sinArchivos(definicion.items, conservarFirma) },
   };
 };
+export const formularioDeIngreso = (respuesta) => formularioDe(respuesta, false);
 
 // `{clave: valor}` como las inspecciones: texto como viene, entero como número, lo vacío no se manda; los
 // campos de archivo o firma nunca viajan.
@@ -105,9 +107,32 @@ export const respuestasDeIngreso = (campos = [], efectivas = {}) => {
   return respuestas;
 };
 
-// El egreso usa el mismo formulario del constructor y las mismas respuestas (§15): una sola implementación.
-export const formularioDeEgreso = formularioDeIngreso;
-export const respuestasDeEgreso = respuestasDeIngreso;
+// El egreso usa el mismo formulario del constructor (§15), pero dibuja los campos FIRMA: `requiere_archivo` ya
+// viene `true` solo si falta un ARCHIVO obligatorio.
+export const formularioDeEgreso = (respuesta) => formularioDe(respuesta, true);
+
+// Imagen de la firma como data URL. En web la imagen ya es un data URL; en nativo es un archivo en caché y
+// `leerBase64(uri)` (inyectado por la pantalla) lo lee.
+export const firmaADataUrl = async (item, leerBase64) => {
+  const uri = item?.dataUri || item?.uri || '';
+  if (!uri) return item;
+  if (String(uri).startsWith('data:')) return { ...item, dataUri: uri };
+  const base64 = await leerBase64(uri);
+  return { ...item, dataUri: `data:image/png;base64,${base64}` };
+};
+
+// Como `respuestasDeIngreso`, y el campo FIRMA viaja `{firma: <data URL PNG>, firmante: {nombre, dni}}` (solo si
+// hay trazo); los ARCHIVO nunca viajan.
+export const respuestasDeEgreso = (campos = [], efectivas = {}) => {
+  const respuestas = respuestasDeIngreso(campos, efectivas);
+  for (const campo of campos) {
+    if (!esCampoFirma(campo)) continue;
+    const valor = efectivas[campo.clave];
+    const imagen = valor?.dataUri || (String(valor?.uri || '').startsWith('data:') ? valor.uri : '');
+    if (imagen) respuestas[campo.clave] = { firma: imagen, firmante: firmanteDe(valor) };
+  }
+  return respuestas;
+};
 
 // El mensaje de «persona ya alojada» del paso 1 (alojamiento.mensaje), o '' si puede seguir.
 export const bloqueoDePersona = (respuesta) => (respuesta?.encontrada === true && respuesta?.alojada === true

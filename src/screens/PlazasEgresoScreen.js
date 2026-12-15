@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
 import TextInput from '../components/FormInput';
 import CustomButton from '../components/CustomButton';
 import FechaInput from '../components/FechaInput';
@@ -11,7 +12,7 @@ import {
   TEXTO_EGRESO_CON_FORMULARIO, TEXTO_SIN_RED, clasificarErrorPlaza, egresarEstadia, getFormularioEgreso, getMotivosEgreso,
   intentarAccion, validarEgreso,
 } from '../services/plazasAccionesApi';
-import { formularioDeEgreso, respuestasDeEgreso } from '../services/plazasIngresoApi';
+import { firmaADataUrl, formularioDeEgreso, respuestasDeEgreso } from '../services/plazasIngresoApi';
 import { evaluarDiseno, problemasDelDiseno } from '../services/definicionFormulario';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes, radii } from '../theme';
@@ -27,8 +28,8 @@ const avisar = (fn, valor) => {
 
 // Egreso por persona (§15, mockup Egreso.dc.html): motivo del catálogo, destino, ¿devolvieron las
 // pertenencias?, observaciones y, si el tipo de dispositivo lo pide, el formulario de egreso del constructor
-// (se pide al abrir; archivos y firmas no se cargan desde la app: si hay uno obligatorio, el egreso se hace
-// desde el backoffice y se avisa antes de llenar nada). Pide confirmación antes de mandar, solo con conexión (no hay cola) y no
+// (se pide al abrir; los campos FIRMA se firman en la app; un ARCHIVO obligatorio no se puede cargar y el egreso
+// se hace desde el backoffice, avisando antes de llenar nada). Pide confirmación antes de mandar, solo con conexión (no hay cola) y no
 // deja mandar dos veces. Props: `{ dispositivoId, edificioId, plaza?, estadia?, onListo(mapa), onCancelar() }`;
 // la estadía sale de `estadia.id` o, si viene la cama, de `plaza.estadia_id`.
 export default function PlazasEgresoScreen({ estadia = null, plaza = null, onListo, onCancelar, onEnviando, onCambios }) {
@@ -188,8 +189,20 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
     </Pressable>
   );
 
-  // Archivos y firmas no se dibujan: el back ya omite los opcionales; los manejadores vacíos son solo por la
-  // firma del componente (igual que el ingreso).
+  // Los archivos no se dibujan (el back ya omite los opcionales); las firmas sí (`firmar`/`quitarFirma`).
+  // Firma de un campo FIRMA: el PNG se pasa a data URL (es lo que viaja) y queda como valor del campo.
+  const firmar = async (field, item) => {
+    try {
+      const listo = await firmaADataUrl(item, (uri) => FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }));
+      if (!montado.current) return;
+      setValores((prev) => ({ ...prev, [field.clave]: listo }));
+      setClavesServidor((prev) => (prev[field.clave] ? { ...prev, [field.clave]: null } : prev));
+    } catch {
+      showToast({ type: 'error', message: 'No se pudo guardar la firma. Probá de nuevo.' });
+    }
+  };
+  const quitarFirma = (field) => setValores((prev) => { const next = { ...prev }; delete next[field.clave]; return next; });
+
   const renderCampo = (field) => (
     <View key={field.id}>
       <CampoFormulario field={field} value={valores[field.clave] ?? ''}
@@ -200,7 +213,7 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
         busqueda={busqueda[field.clave] || ''}
         onBuscar={(t) => setBusqueda((prev) => ({ ...prev, [field.clave]: t }))}
         renderFecha={(props) => <FechaInput {...props} mostrarRotulo={false} />}
-        onAbrirArchivo={() => {}} onQuitarArchivo={() => {}} onVerArchivo={() => {}} onFirmar={() => {}} />
+        onAbrirArchivo={() => {}} onQuitarArchivo={quitarFirma} onVerArchivo={() => {}} onFirmar={firmar} />
       {clavesServidor[field.clave] ? mensajes([clavesServidor[field.clave]], `clave:${field.clave}`) : null}
     </View>
   );
