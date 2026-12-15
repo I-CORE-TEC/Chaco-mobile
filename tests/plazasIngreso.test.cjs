@@ -77,6 +77,8 @@ const GrupoReal = ({group, renderCampo}) => React.createElement('View', null, gr
 const CampoStub = ({field, value, onChange}) => React.createElement('TextInput',
   {accessibilityLabel: field.etiqueta, value: String(value ?? ''), onChangeText: onChange});
 
+const permisoCamara = {concedido: true};
+
 async function entorno(rutas) {
   const runtime = await setup();
   runtime.setFetch(async () => response(200, {token: 'tok', user_id: 7, username: 'guardia', modulos: ['emergencia']}));
@@ -99,6 +101,8 @@ async function entorno(rutas) {
     '../theme': loadPure('src/theme/tokens.js'),
     '../components/CustomButton': {__esModule: true, default: 'CustomButton'},
     '../components/FormInput': {__esModule: true, default: native.TextInput},
+    '../components/CameraModal': {__esModule: true, default: 'CameraModal'},
+    '../services/imagePicker': {requestCameraPermissionsAsync: async () => ({granted: permisoCamara.concedido})},
     '../components/FechaInput': {__esModule: true, default: 'FechaInput'},
     '../components/formulario/CampoFormulario': {__esModule: true, default: CampoStub},
     '../components/formulario/GrupoFormulario': {__esModule: true, default: GrupoReal},
@@ -546,5 +550,119 @@ test('Sin permiso de alta: avisa en el paso del DNI, no muestra el alta y deja c
     await ui.escribir('DNI de la persona', '30111223');
     assert.ok(!ui.labels().includes('La persona no está en el padrón y no tenés permiso para darla de alta.'));
     await ui.pressButton('Buscar');
+  } finally { await ui.close(); }
+});
+
+// ---- Lector de DNI ----
+
+const DNI_LEIDO = JSON.stringify({dni: '40111222', nombres: 'Lucía', apellido: 'Ferreyra', sexo: 'F', fechaNacimiento: '17/05/1990'});
+const NO_ENCONTRADA = {'GET /api/emergencia/dispositivos/7/ingreso/persona/': () => response(200, {encontrada: false})};
+const camara = ui => ui.tree.root.findAllByType('CameraModal')[0];
+const escanear = async (ui, data, type = 'QR') => {
+  await renderer.act(async () => { await camara(ui).props.onBarcodeScanned({data, type}); await esperar(5); });
+};
+const busquedas = ui => ui.calls.filter(c => c.url.includes('/ingreso/persona/'));
+
+test('Servicio: datosDeDniEscaneado devuelve DNI, nombre, apellido, sexo y fecha, o null si no es un DNI', async () => {
+  const {servicio} = await entorno(rutas());
+  assert.deepEqual(plano(servicio.datosDeDniEscaneado(DNI_LEIDO)),
+    {dni: '40111222', nombre: 'Lucía', apellido: 'Ferreyra', sexo: 'F', fecha_nacimiento: '17/05/1990'});
+  assert.equal(servicio.datosDeDniEscaneado('hola'), null);
+  assert.equal(servicio.datosDeDniEscaneado(''), null);
+});
+
+test('Escanear DNI: abre la cámara en modo scanner, completa el DNI y busca solo', async () => {
+  const ui = await montar();
+  try {
+    assert.equal(camara(ui).props.visible, false);
+    await ui.pressButton('Escanear DNI');
+    assert.equal(camara(ui).props.visible, true);
+    assert.equal(camara(ui).props.purpose, 'scanner');
+    await escanear(ui, DNI_LEIDO);
+    assert.equal(camara(ui).props.visible, false, 'la cámara se cierra');
+    assert.equal(ui.input('DNI de la persona').props.value, '40111222');
+    assert.equal(busquedas(ui).length, 1);
+    assert.ok(busquedas(ui)[0].url.endsWith('?dni=40111222'));
+  } finally { await ui.close(); }
+});
+
+test('Escanear DNI + no encontrada y puede dar de alta: el alta queda precargada y editable', async () => {
+  const ui = await montar(NO_ENCONTRADA);
+  try {
+    await ui.pressButton('Escanear DNI');
+    await escanear(ui, DNI_LEIDO);
+    assert.ok(ui.labels().includes('La persona no está en el padrón'));
+    assert.equal(ui.input('Nombre').props.value, 'Lucía');
+    assert.equal(ui.input('Apellido').props.value, 'Ferreyra');
+    assert.equal(ui.tree.root.findAllByProps({accessibilityLabel: 'Sexo: Femenino'})[0].props.accessibilityState.selected, true);
+    assert.equal(ui.tree.root.findAllByType('FechaInput')[0].props.value, '17/05/1990');
+    await ui.escribir('Nombre', 'Lucía María');
+    await ui.pressButton('Continuar');
+    await ui.pressButton('Ingresar persona');
+    await confirmar(ui.alerts, 'Ingresar persona');
+    assert.deepEqual(post(ui).body, {plaza_id: 41,
+      persona_nueva: {dni: '40111222', nombre: 'Lucía María', apellido: 'Ferreyra', sexo: 'F', fecha_nacimiento: '1990-05-17'}});
+  } finally { await ui.close(); }
+});
+
+test('Escanear DNI + persona encontrada: se usa el padrón y lo leído no precarga nada', async () => {
+  const ui = await montar();
+  try {
+    await ui.pressButton('Escanear DNI');
+    await escanear(ui, DNI_LEIDO);
+    assert.ok(ui.labels().includes('Rosa Benítez'));
+    assert.equal(ui.input('Nombre'), undefined, 'no hay alta');
+    await ui.pressButton('Continuar');
+    await ui.pressButton('Ingresar persona');
+    await confirmar(ui.alerts, 'Ingresar persona');
+    assert.deepEqual(post(ui).body, {plaza_id: 41, ciudadano_id: 812});
+  } finally { await ui.close(); }
+});
+
+test('Escanear DNI + no encontrada sin permiso de alta: no se precarga ningún alta', async () => {
+  const ui = await montar({'GET /api/emergencia/dispositivos/7/ingreso/persona/': () => response(200, {encontrada: false, puede_dar_de_alta: false})});
+  try {
+    await ui.pressButton('Escanear DNI');
+    await escanear(ui, DNI_LEIDO);
+    assert.ok(ui.labels().includes('La persona no está en el padrón y no tenés permiso para darla de alta.'));
+    assert.equal(ui.input('Nombre'), undefined);
+  } finally { await ui.close(); }
+});
+
+test('Escanear DNI: una lectura inválida avisa, cierra la cámara y no busca', async () => {
+  const ui = await montar();
+  try {
+    await ui.pressButton('Escanear DNI');
+    await escanear(ui, 'esto no es un DNI');
+    assert.equal(camara(ui).props.visible, false);
+    assert.equal(busquedas(ui).length, 0);
+    assert.equal(ui.toasts.length, 1);
+    assert.equal(ui.toasts[0].message, 'No se pudo leer el DNI. Probá de nuevo o cargalo a mano.');
+    assert.equal(ui.input('DNI de la persona').props.value, '');
+  } finally { await ui.close(); }
+});
+
+test('Escanear DNI: sin permiso de cámara avisa lo mismo que el relevamiento y no abre la cámara', async () => {
+  permisoCamara.concedido = false;
+  const ui = await montar();
+  try {
+    await ui.pressButton('Escanear DNI');
+    assert.equal(camara(ui).props.visible, false);
+    assert.equal(ui.toasts[0].message, 'Necesitamos permiso de la cámara para escanear el DNI.');
+  } finally { permisoCamara.concedido = true; await ui.close(); }
+});
+
+test('Escanear DNI: cambiar el DNI después de escanear descarta la precarga del alta', async () => {
+  const ui = await montar(NO_ENCONTRADA);
+  try {
+    await ui.pressButton('Escanear DNI');
+    await escanear(ui, DNI_LEIDO);
+    assert.equal(ui.input('Nombre').props.value, 'Lucía');
+    await ui.escribir('DNI de la persona', '40111223');
+    assert.equal(ui.input('Nombre'), undefined, 'al cambiar el DNI vuelve a «Buscar»');
+    await ui.pressButton('Buscar');
+    assert.equal(ui.input('Nombre').props.value, '', 'el alta nueva no arrastra lo leído');
+    assert.equal(ui.input('Apellido').props.value, '');
+    assert.equal(ui.tree.root.findAllByType('FechaInput')[0].props.value, '');
   } finally { await ui.close(); }
 });

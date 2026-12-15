@@ -4,7 +4,7 @@
 import { becasRequest } from './becasApi';
 import { BASE, conVerificacion, fechaNacimientoIso } from './emergenciaApi';
 import { esCampoFirma, firmanteDe, llevaArchivo } from './definicionFormulario';
-import { MENSAJE_DNI_INVALIDO, dniIngresadoValido } from '../utils/dni';
+import { MENSAJE_DNI_INVALIDO, cleanDigits, dniIngresadoValido, normalizeSex, parseDniCode } from '../utils/dni';
 
 export const RUTAS_INGRESO = {
   persona: (dispositivoId) => `${BASE}dispositivos/${encodeURIComponent(dispositivoId)}/ingreso/persona/`,
@@ -51,6 +51,21 @@ export const cuerpoIngreso = ({ plazaId, ciudadanoId = null, personaNueva = null
 
 export const ingresarPersona = (dispositivoId, datos = {}, opciones = {}) => conVerificacion(
   () => becasRequest(RUTAS_INGRESO.ingresar(dispositivoId), { ...opciones, method: 'POST', body: cuerpoIngreso(datos) }));
+
+// ---- Lector de DNI (el mismo parser y el mismo mapeo de sexo que el relevamiento) ----
+// Lo que se leyó del código del DNI → `{dni, nombre, apellido, sexo, fecha_nacimiento}` (sexo F/M/X y fecha
+// DD/MM/AAAA, el formato que circula en `FechaInput`; el cuerpo la pasa a AAAA-MM-DD). `null` si no es un DNI válido.
+export const datosDeDniEscaneado = (data, type = '') => {
+  const leido = parseDniCode(data, String(type || '').toUpperCase());
+  if (!dniIngresadoValido(leido?.dni_numero)) return null;
+  return {
+    dni: cleanDigits(leido.dni_numero),
+    nombre: leido.nombres || '',
+    apellido: leido.apellido || '',
+    sexo: normalizeSex(leido.dni_sexo),
+    fecha_nacimiento: leido.fecha_nacimiento || '',
+  };
+};
 
 // ---- Validación del alta en el teléfono (el back vuelve a validar) ----
 // La app exige sexo y fecha de nacimiento aunque el back los acepta vacíos (decisión del PM).

@@ -1,15 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Platform } from 'react-native';
 import TextInput from '../components/FormInput';
 import CustomButton from '../components/CustomButton';
+import CameraModal from '../components/CameraModal';
 import FechaInput from '../components/FechaInput';
 import CampoFormulario from '../components/formulario/CampoFormulario';
 import GrupoFormulario from '../components/formulario/GrupoFormulario';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
+import * as ImagePicker from '../services/imagePicker';
 import { TEXTO_SIN_RED, intentarAccion } from '../services/plazasAccionesApi';
 import {
-  SEXOS_INGRESO, bloqueoDePersona, buscarPersonaIngreso, formularioDeIngreso, getFormularioIngreso, ingresarPersona,
+  SEXOS_INGRESO, bloqueoDePersona, buscarPersonaIngreso, datosDeDniEscaneado, formularioDeIngreso, getFormularioIngreso, ingresarPersona,
   TEXTO_SIN_PERMISO_ALTA, normalizarBusquedaPersona, MENSAJE_DNI_INVALIDO, dniIngresadoValido, respuestasDeIngreso, validarPersonaNueva, vistaDePersona,
 } from '../services/plazasIngresoApi';
 import { evaluarDiseno, problemasDelDiseno } from '../services/definicionFormulario';
@@ -54,6 +56,12 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   // 429 de la búsqueda: el botón no manda hasta que pase el Retry-After, con cuenta regresiva.
   const [esperaHasta, setEsperaHasta] = useState(0);
   const [ahora, setAhora] = useState(Date.now());
+  // Lector de DNI: `trabado` evita que una segunda lectura pise a la primera mientras se cierra la cámara.
+  const [escaner, setEscaner] = useState(false);
+  const [escanerTrabado, setEscanerTrabado] = useState(false);
+  const escanerTrabadoRef = useRef(false);
+  // true si el alta se precargó con lo leído del DNI: si después se cambia el DNI, esa precarga se descarta.
+  const altaPrecargada = useRef(false);
   const enviandoRef = useRef(false);
   const busquedaRef = useRef(0);
   const montado = useRef(true);
@@ -91,6 +99,10 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   const cambiarDni = (valor) => {
     if (ocupado) return;
     busquedaRef.current += 1;
+    if (altaPrecargada.current) {
+      altaPrecargada.current = false;
+      setAlta({ nombre: '', apellido: '', sexo: '', fecha_nacimiento: '' });
+    }
     setDni(valor);
     setResultado(null);
     setErroresServidor({});
@@ -108,20 +120,28 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   };
 
   // ---- Paso 1: persona ----
-  const buscar = async () => {
+  // `dniLeido` y `precarga` vienen del lector: se busca ese DNI y, si no está en el padrón y se puede dar de alta,
+  // el alta queda con lo leído (editable). Si la persona está en el padrón, lo leído no se usa.
+  const buscar = async (dniLeido = null, precarga = null) => {
     if (ocupado || esperando) return;
+    const dniABuscar = typeof dniLeido === 'string' ? dniLeido : dni;
     setIntentado(true);
     setErroresServidor({});
     setAviso('');
-    if (!dniValido(dni)) return;
+    if (!dniValido(dniABuscar)) return;
     const turno = ++busquedaRef.current;
     setBuscando(true);
     try {
-      const r = await intentarAccion(() => buscarPersonaIngreso(dispositivoId, dni), 'cama');
+      const r = await intentarAccion(() => buscarPersonaIngreso(dispositivoId, dniABuscar), 'cama');
       if (!montado.current || turno !== busquedaRef.current) return;
       if (r.ok) {
-        setResultado(normalizarBusquedaPersona(r.respuesta));
+        const encontrado = normalizarBusquedaPersona(r.respuesta);
+        setResultado(encontrado);
         setIntentado(false);
+        if (precarga && vistaDePersona(encontrado) === 'alta') {
+          altaPrecargada.current = true;
+          setAlta({ nombre: precarga.nombre, apellido: precarga.apellido, sexo: precarga.sexo, fecha_nacimiento: precarga.fecha_nacimiento });
+        }
       } else if (r.clasificacion.tipo === 'validacion') {
         // El error de campo (el DNI) se ve en el campo; el aviso general solo si no hay ninguno.
         const errores = r.clasificacion.errores || {};
@@ -259,6 +279,40 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   const caja = (conError) => [styles.input, {
     color: theme.colors.text, backgroundColor: theme.colors.surface, borderColor: conError ? theme.colors.danger : theme.colors.border,
   }];
+  // ---- Lector de DNI (mismas piezas que el relevamiento: CameraModal en modo scanner y parseDniCode) ----
+  const abrirEscaner = async () => {
+    if (ocupado) return;
+    if (Platform.OS !== 'web') {
+      const permiso = await ImagePicker.requestCameraPermissionsAsync().catch(() => null);
+      if (!permiso?.granted) {
+        showToast({ type: 'warning', message: 'Necesitamos permiso de la cámara para escanear el DNI.' });
+        return;
+      }
+    }
+    escanerTrabadoRef.current = false;
+    setEscanerTrabado(false);
+    setEscaner(true);
+  };
+  const cerrarEscaner = () => {
+    escanerTrabadoRef.current = false;
+    setEscanerTrabado(false);
+    setEscaner(false);
+  };
+  const alEscanear = ({ data, type } = {}) => {
+    if (escanerTrabadoRef.current) return;
+    escanerTrabadoRef.current = true;
+    setEscanerTrabado(true);
+    const leido = datosDeDniEscaneado(data, type);
+    cerrarEscaner();
+    if (!leido) {
+      showToast({ type: 'warning', message: 'No se pudo leer el DNI. Probá de nuevo o cargalo a mano.' });
+      return;
+    }
+    cambiarDni(leido.dni);
+    // Con la espera por 429 activa solo se completa el campo: el botón avisa cuándo se puede buscar.
+    if (!esperando) buscar(leido.dni, leido);
+  };
+
   const mensajes = (lista, prefijo) => lista.map((m, i) => (
     <Text key={`${prefijo}:${i}`} accessibilityLiveRegion="polite" style={[styles.error, { color: theme.colors.danger, fontFamily: typography.medium }]}>{m}</Text>
   ));
@@ -286,8 +340,9 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
         <TextInput value={dni} onChangeText={cambiarDni} editable={!ocupado} accessibilityLabel="DNI de la persona" keyboardType="numeric" inputMode="numeric"
           maxLength={DNI_MAXLENGTH_TECLEADO} placeholderTextColor={theme.colors.textSoft} style={caja(erroresDni.length > 0 || errorDe('dni').length > 0)} />
         {mensajes([...erroresDni, ...errorDe('dni')], 'dni')}
+        {!resultado ? <CustomButton title="Escanear DNI" variant="secondary" size="L" iconLeft="scan-outline" disabled={ocupado} onPress={abrirEscaner} /> : null}
         {!resultado ? <CustomButton title={esperando ? `Buscar en ${segundos} s` : 'Buscar'} size="L" iconLeft="search-outline" loading={buscando}
-          disabled={ocupado || esperando} onPress={buscar} /> : null}
+          disabled={ocupado || esperando} onPress={() => buscar()} /> : null}
       </View>
 
       {persona ? (
@@ -394,6 +449,9 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
       {paso === 'persona' ? vistaPersona : paso === 'formulario' ? vistaFormulario : vistaConfirmar}
       {paso !== 'persona' ? <CustomButton title="Volver" size="L" variant="secondary" disabled={ocupado} onPress={volverUnPaso} /> : null}
       <CustomButton title="Cancelar" size="L" variant="secondary" disabled={ocupado} onPress={() => onCancelar?.()} />
+      <CameraModal visible={escaner} purpose="scanner" locked={escanerTrabado} onClose={cerrarEscaner}
+        onBarcodeScanned={alEscanear}
+        onError={(e) => { cerrarEscaner(); showToast({ type: 'error', message: e?.message || 'No se pudo iniciar la cámara.' }); }} />
     </ScrollView>
   );
 }
