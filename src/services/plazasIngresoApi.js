@@ -105,6 +105,10 @@ export const respuestasDeIngreso = (campos = [], efectivas = {}) => {
   return respuestas;
 };
 
+// El egreso usa el mismo formulario del constructor y las mismas respuestas (§15): una sola implementación.
+export const formularioDeEgreso = formularioDeIngreso;
+export const respuestasDeEgreso = respuestasDeIngreso;
+
 // El mensaje de «persona ya alojada» del paso 1 (alojamiento.mensaje), o '' si puede seguir.
 export const bloqueoDePersona = (respuesta) => (respuesta?.encontrada === true && respuesta?.alojada === true
   ? (texto(respuesta?.alojamiento?.mensaje) || 'La persona ya figura alojada. Registrá el egreso o el traslado antes de alojarla de nuevo.')

@@ -1,12 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator } from 'react-native';
 import TextInput from '../components/FormInput';
 import CustomButton from '../components/CustomButton';
+import FechaInput from '../components/FechaInput';
+import CampoFormulario from '../components/formulario/CampoFormulario';
+import GrupoFormulario from '../components/formulario/GrupoFormulario';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import {
-  TEXTO_SIN_RED, clasificarErrorPlaza, egresarEstadia, getMotivosEgreso, intentarAccion, validarEgreso,
+  TEXTO_EGRESO_CON_FORMULARIO, TEXTO_SIN_RED, clasificarErrorPlaza, egresarEstadia, getFormularioEgreso, getMotivosEgreso,
+  intentarAccion, validarEgreso,
 } from '../services/plazasAccionesApi';
+import { formularioDeEgreso, respuestasDeEgreso } from '../services/plazasIngresoApi';
+import { evaluarDiseno, problemasDelDiseno } from '../services/definicionFormulario';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes, radii } from '../theme';
 
@@ -20,7 +26,9 @@ const avisar = (fn, valor) => {
 };
 
 // Egreso por persona (§15, mockup Egreso.dc.html): motivo del catálogo, destino, ¿devolvieron las
-// pertenencias?, observaciones. Pide confirmación antes de mandar, solo con conexión (no hay cola) y no
+// pertenencias?, observaciones y, si el tipo de dispositivo lo pide, el formulario de egreso del constructor
+// (se pide al abrir; archivos y firmas no se cargan desde la app: si hay uno obligatorio, el egreso se hace
+// desde el backoffice y se avisa antes de llenar nada). Pide confirmación antes de mandar, solo con conexión (no hay cola) y no
 // deja mandar dos veces. Props: `{ dispositivoId, edificioId, plaza?, estadia?, onListo(mapa), onCancelar() }`;
 // la estadía sale de `estadia.id` o, si viene la cama, de `plaza.estadia_id`.
 export default function PlazasEgresoScreen({ estadia = null, plaza = null, onListo, onCancelar, onEnviando, onCambios }) {
@@ -38,16 +46,38 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
   const [intentado, setIntentado] = useState(false);
   const [erroresServidor, setErroresServidor] = useState({});
   const [aviso, setAviso] = useState('');
+  // `formulario`: undefined = todavía no se pidió; null = el tipo no tiene; objeto = lo que dibuja la pantalla.
+  const [formulario, setFormulario] = useState(undefined);
+  const [valores, setValores] = useState({});
+  const [busqueda, setBusqueda] = useState({});
+  const [clavesServidor, setClavesServidor] = useState({});
+  const [intentadoForm, setIntentadoForm] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const enviandoRef = useRef(false);
   const montado = useRef(true);
 
-  const cargarMotivos = async () => {
+  // Pide el formulario de egreso de la estadía. `conservar`: se vuelve a pedir tras FORMULARIO_CAMBIO sin
+  // perder lo escrito (mismas claves). Devuelve `{ ok, f }`.
+  const pedirFormulario = async ({ conservar = false } = {}) => {
     try {
-      const lista = await getMotivosEgreso();
-      if (!montado.current) return;
+      const r = await getFormularioEgreso(estadiaId);
+      if (!montado.current) return { ok: false, f: null };
+      const f = formularioDeEgreso(r);
+      setFormulario(f);
+      if (!conservar) setValores({});
+      return { ok: true, f };
+    } catch (e) {
+      if (montado.current) setErrorCarga(clasificarErrorPlaza(e, 'estadia').mensaje);
+      return { ok: false, f: null };
+    }
+  };
+
+  const cargarMotivos = async () => {
+    setErrorCarga('');
+    try {
+      const [lista, { ok }] = await Promise.all([getMotivosEgreso(), pedirFormulario()]);
+      if (!montado.current || !ok) return;
       setMotivos(Array.isArray(lista) ? lista.filter((m) => m?.id != null) : []);
-      setErrorCarga('');
     } catch (e) {
       if (montado.current) setErrorCarga(clasificarErrorPlaza(e, 'estadia').mensaje);
     }
@@ -59,7 +89,14 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
     return () => { montado.current = false; };
   }, []);
 
-  const datos = { motivo_egreso_id: motivoId, destino, pertenencias_devueltas: pertenencias === true, observaciones };
+  const diseno = useMemo(
+    () => (formulario ? evaluarDiseno(formulario.definicion, { valores }, null) : null),
+    [formulario, valores]);
+  const bloqueadoPorArchivo = formulario?.requiereArchivo === true;
+  const datos = {
+    motivo_egreso_id: motivoId, destino, pertenencias_devueltas: pertenencias === true, observaciones,
+    formulario: formulario && diseno ? { version: formulario.version, respuestas: respuestasDeEgreso(diseno.campos, diseno.efectivas) } : null,
+  };
   const erroresCliente = intentado ? validarEgreso(datos) : {};
   const errorDe = (campo) => [...(erroresCliente[campo] || []), ...(erroresServidor[campo] || [])];
 
@@ -84,7 +121,15 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
         showAlert('Sin conexión', TEXTO_SIN_RED, [{ text: 'Entendido' }]);
       } else if (c.tipo === 'validacion') {
         setErroresServidor(c.errores || {});
+        setClavesServidor(c.claves || {});
+        setAviso(Object.keys(c.claves || {}).length ? '' : c.mensaje);
+      } else if (c.tipo === 'formulario_cambio') {
+        // El formulario cambió en el backoffice: se vuelve a pedir sin perder lo escrito y se confirma de nuevo.
+        const { ok } = await pedirFormulario({ conservar: true });
+        if (montado.current && ok) setAviso(c.mensaje);
+      } else if (c.tipo === 'egreso_con_formulario') {
         setAviso(c.mensaje);
+        showAlert('Egreso desde el backoffice', c.mensaje, [{ text: 'Entendido' }]);
       } else {
         setAviso(c.mensaje);
       }
@@ -95,14 +140,18 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
     }
   };
 
-  const hayCambios = motivoId !== null || destino.trim() !== '' || pertenencias !== null || observaciones.trim() !== '';
+  const hayCambios = Object.keys(valores).length > 0 || motivoId !== null || destino.trim() !== '' || pertenencias !== null || observaciones.trim() !== '';
   useEffect(() => { avisar(onCambios, hayCambios); }, [hayCambios]);
 
   const registrar = () => {
     if (enviandoRef.current) return;
     setIntentado(true);
+    setIntentadoForm(true);
     setErroresServidor({});
+    setClavesServidor({});
+    if (bloqueadoPorArchivo) return;
     if (Object.keys(validarEgreso(datos)).length) return;
+    if (diseno && problemasDelDiseno(diseno.campos, diseno.efectivas).length) return;
     const nombre = persona?.nombre || 'la persona';
     showAlert('Registrar egreso', `Se registra el egreso de ${nombre}${codigo ? ` y la cama ${codigo} queda libre` : ''}. No se puede deshacer desde la app.`, [
       { text: 'Revisar', style: 'cancel' },
@@ -118,7 +167,7 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
       </View>
     );
   }
-  if (!motivos) {
+  if (!motivos || formulario === undefined) {
     return <View style={styles.centro}><ActivityIndicator size="large" color={theme.colors.primary} accessibilityLabel="Cargando los motivos" /></View>;
   }
 
@@ -138,6 +187,24 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
       <Text style={{ color: theme.colors.text, fontFamily: activa ? typography.semibold : typography.medium, fontSize: fontSizes.sm }}>{titulo}</Text>
     </Pressable>
   );
+
+  // Archivos y firmas no se dibujan: el back ya omite los opcionales; los manejadores vacíos son solo por la
+  // firma del componente (igual que el ingreso).
+  const renderCampo = (field) => (
+    <View key={field.id}>
+      <CampoFormulario field={field} value={valores[field.clave] ?? ''}
+        onChange={(valor) => {
+          setValores((prev) => ({ ...prev, [field.clave]: valor }));
+          setClavesServidor((prev) => (prev[field.clave] ? { ...prev, [field.clave]: null } : prev));
+        }}
+        busqueda={busqueda[field.clave] || ''}
+        onBuscar={(t) => setBusqueda((prev) => ({ ...prev, [field.clave]: t }))}
+        renderFecha={(props) => <FechaInput {...props} mostrarRotulo={false} />}
+        onAbrirArchivo={() => {}} onQuitarArchivo={() => {}} onVerArchivo={() => {}} onFirmar={() => {}} />
+      {clavesServidor[field.clave] ? mensajes([clavesServidor[field.clave]], `clave:${field.clave}`) : null}
+    </View>
+  );
+  const faltantes = intentadoForm && diseno ? problemasDelDiseno(diseno.campos, diseno.efectivas) : [];
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: theme.colors.background }} contentContainerStyle={styles.content}
@@ -184,7 +251,22 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
         {mensajes(errorDe('non_field_errors'), 'nf')}
       </View>
 
-      <CustomButton title="Registrar egreso" size="L" iconLeft="log-out-outline" loading={enviando} disabled={enviando} onPress={registrar} />
+      {bloqueadoPorArchivo ? (
+        <View style={tarjeta}>
+          <Text accessibilityRole="alert" style={[styles.error, { color: theme.colors.danger, fontFamily: typography.semibold }]}>{TEXTO_EGRESO_CON_FORMULARIO}</Text>
+        </View>
+      ) : diseno ? diseno.grupos.map((grupo) => (
+        <GrupoFormulario key={grupo.clave} group={grupo} renderCampo={renderCampo}
+          onEnlaceFallido={() => showToast({ type: 'error', message: 'No se pudo abrir el enlace.' })} />
+      )) : null}
+      {faltantes.length ? (
+        <View style={tarjeta}>
+          <Text style={etiqueta}>Falta completar</Text>
+          {mensajes(faltantes, 'falta')}
+        </View>
+      ) : null}
+
+      <CustomButton title="Registrar egreso" size="L" iconLeft="log-out-outline" loading={enviando} disabled={enviando || bloqueadoPorArchivo} onPress={registrar} />
       <CustomButton title="Cancelar" size="L" variant="secondary" disabled={enviando} onPress={() => onCancelar?.()} />
     </ScrollView>
   );

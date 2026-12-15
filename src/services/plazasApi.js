@@ -180,6 +180,32 @@ export const normalizarMapa = (payload) => {
   };
 };
 
+// ---- Buscador de camas (local, sobre el mapa ya cargado) ----
+// Minúsculas y sin acentos: «Benítez» se encuentra con «benitez».
+export const normalizarBusqueda = (valor) => String(valor ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+// ¿La cama coincide? Código de cama (contiene), nombre de la persona (cada palabra tiene que estar, en cualquier
+// orden) o DNI (solo si lo escrito son dígitos, con o sin puntos).
+export const plazaCoincide = (plaza, q) => {
+  const buscado = normalizarBusqueda(q);
+  if (!buscado) return true;
+  if (normalizarBusqueda(plaza?.codigo).includes(buscado)) return true;
+  const nombre = normalizarBusqueda(plaza?.persona?.nombre);
+  if (nombre && buscado.split(/\s+/).every((palabra) => nombre.includes(palabra))) return true;
+  const digitos = buscado.replace(/[.\s-]/g, '');
+  if (/^\d+$/.test(digitos)) return String(plaza?.persona?.dni ?? '').replace(/\D/g, '').includes(digitos);
+  return false;
+};
+
+// Sectores con solo las camas que coinciden; los que no tienen ninguna se ocultan. Sin texto, el mapa tal cual.
+export const filtrarMapa = (mapa, q) => {
+  const sectores = Array.isArray(mapa?.sectores) ? mapa.sectores : [];
+  if (!normalizarBusqueda(q)) return sectores;
+  return sectores
+    .map((sector) => ({ ...sector, plazas: (Array.isArray(sector?.plazas) ? sector.plazas : []).filter((plaza) => plazaCoincide(plaza, q)) }))
+    .filter((sector) => sector.plazas.length > 0);
+};
+
 // Texto corto de una cama en el mapa: quien la ocupa, o el estado.
 export const textoDeCama = (plaza) => {
   if (plaza?.estado === 'ocupada' && plaza.persona?.nombre) return nombreCorto(plaza.persona.nombre);
@@ -235,9 +261,18 @@ export const juntarPaginas = (actuales, pagina) => {
 };
 
 export const ESTADOS_ESTADIA = ['activa', 'egresada'];
-export const armarQueryEstadias = ({ estado = 'activa', sector = null, page = 1 } = {}) => {
+// Buscador (§14, `?q=`): el servidor ignora lo que tenga menos de 2 caracteres, así que la app ni lo manda.
+export const MINIMO_BUSQUEDA = 2;
+export const busquedaUtil = (q) => {
+  const texto = typeof q === 'string' ? q.trim() : '';
+  return texto.length >= MINIMO_BUSQUEDA ? texto : '';
+};
+
+export const armarQueryEstadias = ({ estado = 'activa', sector = null, page = 1, q = '' } = {}) => {
   const partes = [`estado=${ESTADOS_ESTADIA.includes(estado) ? estado : 'activa'}`];
   if (sector !== null && sector !== undefined && sector !== '') partes.push(`sector=${encodeURIComponent(sector)}`);
+  const buscar = busquedaUtil(q);
+  if (buscar) partes.push(`q=${encodeURIComponent(buscar)}`);
   if (Number(page) > 1) partes.push(`page=${Math.trunc(Number(page))}`);
   return `?${partes.join('&')}`;
 };

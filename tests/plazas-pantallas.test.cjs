@@ -12,7 +12,7 @@ const {setup, response} = require('./helpers/mobile-runtime.cjs');
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
 const root = path.join(__dirname, '..');
-const native = Object.fromEntries(['View', 'Text', 'ScrollView', 'Pressable', 'ActivityIndicator', 'RefreshControl', 'Modal']
+const native = Object.fromEntries(['View', 'Text', 'ScrollView', 'Pressable', 'ActivityIndicator', 'RefreshControl', 'Modal', 'TextInput']
   .map(name => [name, name]));
 Object.assign(native, {StyleSheet: {create: value => value}, Platform: {OS: 'android'}});
 const theme = {colors: new Proxy({}, {get: () => '#5059BC'})};
@@ -46,7 +46,7 @@ async function preparar() {
     '../components/CustomButton': {__esModule: true, default: 'CustomButton'},
     '../services/plazasApi': plazas,
   };
-  const ui = cargarModulo('src/components/PlazasUi.js', {...base, './CustomButton': base['../components/CustomButton']});
+  const ui = cargarModulo('src/components/PlazasUi.js', {...base, './CustomButton': base['../components/CustomButton'], './FormInput': {__esModule: true, default: 'TextInput'}});
   const mocks = {...base, '../components/PlazasUi': ui};
   const pantalla = (archivo) => cargarModulo(`src/screens/${archivo}.js`, mocks).default;
   return {r, pantalla};
@@ -335,5 +335,66 @@ test('Mapa: la hoja pasa el sector de la cama a abrirAccion (lo usa «Ingresar p
     await v.toca('Registrar egreso');
     assert.ok(normalizado.sectores[0].nombre);
     assert.deepEqual(sectores, [normalizado.sectores[0].nombre]);
+  } finally { await v.cierra(); }
+});
+
+// ---- Buscadores ----
+
+const escribirBuscador = async (v, etiqueta, valor) => {
+  const campo = v.tree.root.findAll(n => n.type === 'TextInput' && n.props.accessibilityLabel === etiqueta)[0];
+  assert.ok(campo, 'No hay campo ' + etiqueta);
+  await renderer.act(async () => { campo.props.onChangeText(valor); });
+};
+const espera = (ms) => renderer.act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
+
+test('Estadías: el buscador espera ~400 ms, manda ?q= desde la página 1, ignora 1 carácter y dice «Nadie coincide»', async () => {
+  const {r, pantalla} = await preparar();
+  const pedidos = [];
+  r.setFetch(async (url) => {
+    const u = String(url).replace('https://example.test', '');
+    pedidos.push(u);
+    return response(200, {count: 0, next: null, previous: null, results: u.includes('q=') ? [] : [
+      {id: 1, persona: {nombre: 'Ramírez, Lucas', dni: null}, sector: null, plaza: null, estado: 'activa', acciones: []}]});
+  });
+  const v = await montar(pantalla('PlazasEstadiasScreen'), {dispositivoId: 3, edificioId: 9, sectores: [], total: 1});
+  try {
+    assert.equal(pedidos.length, 1);
+    await escribirBuscador(v, 'Buscar estadías', 'r');
+    await espera(450);
+    assert.equal(pedidos.length, 1, 'con 1 carácter no se pide nada');
+    await escribirBuscador(v, 'Buscar estadías', 'ramirez lucas');
+    await espera(50);
+    assert.equal(pedidos.length, 1, 'todavía está tipeando');
+    await espera(450);
+    assert.equal(pedidos.length, 2);
+    assert.ok(pedidos[1].endsWith('/estadias/?estado=activa&q=ramirez%20lucas'));
+    assert.ok(v.textos().includes('Nadie coincide con «ramirez lucas».'));
+    await v.toca('Limpiar la búsqueda');
+    await espera(50);
+    assert.equal(pedidos.length, 3);
+    assert.ok(pedidos[2].endsWith('/estadias/?estado=activa'), 'al limpiar vuelve a la lista completa');
+    assert.ok(v.textos().includes('Ramírez, Lucas'));
+  } finally { await v.cierra(); }
+});
+
+test('Mapa: el buscador filtra las camas en el teléfono (sin pedir nada) y oculta sectores sin coincidencias', async () => {
+  const {r, pantalla} = await preparar();
+  const pedidos = [];
+  r.setFetch(async (url) => { pedidos.push(String(url)); return response(200, MAPA); });
+  const Mapa = pantalla('PlazasMapaScreen');
+  let recibido = null;
+  const props = {dispositivoId: 3, edificioId: 9, mapa: null, onMapaActualizado: m => { recibido = m; }};
+  const v = await montar(Mapa, props);
+  try {
+    await renderer.act(async () => { v.tree.update(React.createElement(Mapa, {...props, mapa: recibido})); await esperar(); });
+    await escribirBuscador(v, 'Buscar camas', 'gomez');
+    assert.ok(v.textos().includes('Gómez, L.'));
+    assert.ok(!v.textos().includes('Libre'), 'las demás camas se ocultan');
+    await escribirBuscador(v, 'Buscar camas', 'zzz');
+    assert.ok(v.textos().includes('Ninguna cama coincide con «zzz».'));
+    assert.ok(!v.textos().includes('Aula 1'), 'el sector sin coincidencias se oculta');
+    await v.toca('Limpiar la búsqueda');
+    assert.ok(v.textos().includes('Aula 1') && v.textos().includes('Libre'));
+    assert.equal(pedidos.length, 1, 'el filtro es local');
   } finally { await v.cierra(); }
 });

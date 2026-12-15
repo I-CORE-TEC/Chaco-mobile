@@ -3,13 +3,15 @@ import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Refre
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import CustomButton from '../components/CustomButton';
-import { ConmutadorPlazas, ErrorPlazas } from '../components/PlazasUi';
+import { BuscadorPlazas, ConmutadorPlazas, ErrorPlazas } from '../components/PlazasUi';
 import {
-  accionesDeEstadia, clasificarError, detalleDeEstadia, getEstadias, juntarPaginas, textoEmergencia,
+  accionesDeEstadia, busquedaUtil, clasificarError, detalleDeEstadia, getEstadias, juntarPaginas, textoEmergencia,
 } from '../services/plazasApi';
 import { statusTones } from '../theme/statusBadges';
 import { fontSizes, radii } from '../theme';
 
+// Espera tras dejar de tipear antes de pedir al servidor.
+export const ESPERA_BUSQUEDA_MS = 400;
 export const SIN_ESTADIAS = { activa: 'No hay personas alojadas con estos filtros.', egresada: 'No hay estadías egresadas con estos filtros.' };
 
 // Plazas · estadías de un edificio (GET .../estadias/, paginado): filtros Alojadas / Egresadas y por sector,
@@ -25,6 +27,15 @@ export default function PlazasEstadiasScreen({
   const [estado, setEstado] = useState(estadoInicial === 'egresada' ? 'egresada' : 'activa');
   const [sector, setSector] = useState(sectorInicial ?? null);
   useEffect(() => { onFiltros?.({ estado, sector }); }, [estado, sector]);
+  // `texto` es lo que se ve en el campo; `q` lo que se manda al servidor (después de la espera y con ≥ 2 caracteres).
+  const [texto, setTexto] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    const util = busquedaUtil(texto);
+    if (util === q) return undefined;
+    const timer = setTimeout(() => setQ(util), texto.trim() === '' ? 0 : ESPERA_BUSQUEDA_MS);
+    return () => clearTimeout(timer);
+  }, [texto]);
   const [estadias, setEstadias] = useState([]);
   const [pagina, setPagina] = useState(null);
   const [error, setError] = useState(null);
@@ -49,7 +60,7 @@ export default function PlazasEstadiasScreen({
       setPagina(null);
     }
     try {
-      const nueva = await getEstadias(dispositivoId, edificioId, { estado, sector, page });
+      const nueva = await getEstadias(dispositivoId, edificioId, { estado, sector, page, q });
       if (!montado.current || pedidoVigente.current !== numero) return;
       setEstadias((actuales) => (mas ? juntarPaginas(actuales, nueva) : nueva.results));
       setPagina(nueva);
@@ -73,14 +84,14 @@ export default function PlazasEstadiasScreen({
         setRefrescando(false);
       }
     }
-  }, [dispositivoId, edificioId, estado, sector, pagina, onNoEncontrado, onSinModulo]);
+  }, [dispositivoId, edificioId, estado, sector, q, pagina, onNoEncontrado, onSinModulo]);
 
   useEffect(() => {
     montado.current = true;
     return () => { montado.current = false; };
   }, []);
   // Cambiar un filtro vuelve a la primera página.
-  useEffect(() => { cargar(); }, [dispositivoId, edificioId, estado, sector]);
+  useEffect(() => { cargar(); }, [dispositivoId, edificioId, estado, sector, q]);
   useEffect(() => { if (recarga !== recargaInicial.current) cargar({ silencioso: true }); }, [recarga]);
 
   const filtro = (titulo, activo, alPresionar, clave) => (
@@ -128,6 +139,7 @@ export default function PlazasEstadiasScreen({
       refreshControl={<RefreshControl refreshing={refrescando} onRefresh={() => cargar({ silencioso: true })}
         colors={[theme.colors.primary]} tintColor={theme.colors.primary} />}>
       <ConmutadorPlazas activo="estadias" textoEstadias={total != null ? `Estadías · ${total}` : 'Estadías'} onCamas={onVerCamas} />
+      <BuscadorPlazas value={texto} onChangeText={setTexto} placeholder="Buscar por nombre o DNI" accessibilityLabel="Buscar estadías" />
       <View style={styles.filtros}>
         {filtro('Alojadas', estado === 'activa', () => setEstado('activa'), 'activa')}
         {filtro('Egresadas', estado === 'egresada', () => setEstado('egresada'), 'egresada')}
@@ -146,7 +158,7 @@ export default function PlazasEstadiasScreen({
       {!cargando && !error && pagina && !hayLista ? (
         <View style={styles.centro}>
           <Ionicons name="people-outline" size={30} color={theme.colors.textSoft} accessible={false} importantForAccessibility="no" />
-          <Text style={[styles.detalle, styles.centrado, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>{SIN_ESTADIAS[estado]}</Text>
+          <Text style={[styles.detalle, styles.centrado, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>{q ? `Nadie coincide con «${q}».` : SIN_ESTADIAS[estado]}</Text>
         </View>
       ) : null}
       {pagina?.hayMas && !cargando ? (
