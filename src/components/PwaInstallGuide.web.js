@@ -16,6 +16,7 @@ export default function PwaInstallGuide({ linkStyle }) {
   const [visible, setVisible] = useState(() => !!readHelp());
   useEffect(() => {
     const mode = window.matchMedia('(display-mode: standalone)');
+    const fullscreenMode = window.matchMedia('(display-mode: fullscreen)');
     const minimalMode = window.matchMedia('(display-mode: minimal-ui)');
     const refresh = () => {
       const next = readHelp();
@@ -24,10 +25,12 @@ export default function PwaInstallGuide({ linkStyle }) {
     };
     const installed = () => { setHelp(null); setVisible(false); };
     mode.addEventListener('change', refresh);
+    fullscreenMode.addEventListener('change', refresh);
     minimalMode.addEventListener('change', refresh);
     window.addEventListener('appinstalled', installed);
     return () => {
       mode.removeEventListener('change', refresh);
+      fullscreenMode.removeEventListener('change', refresh);
       minimalMode.removeEventListener('change', refresh);
       window.removeEventListener('appinstalled', installed);
     };

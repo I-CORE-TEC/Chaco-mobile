@@ -2,6 +2,7 @@
 // elsewhere on the device. Safari also exposes navigator.standalone.
 export const getInstallationHelp = ({ navigator: nav = {}, matchMedia } = {}) => {
   if (nav.standalone === true || matchMedia?.('(display-mode: standalone)')?.matches
+    || matchMedia?.('(display-mode: fullscreen)')?.matches
     || matchMedia?.('(display-mode: minimal-ui)')?.matches) return null;
   const ua = nav.userAgent || '';
   const ios = /iPad|iPhone|iPod/i.test(ua)
