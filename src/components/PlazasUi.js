@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import CustomButton from './CustomButton';
+import TextInput from './FormInput';
 import { statusTones } from '../theme/statusBadges';
 import { fontSizes, radii } from '../theme';
 
@@ -26,6 +27,24 @@ export function ConmutadorPlazas({ activo, textoEstadias, onCamas, onEstadias })
     <View accessibilityRole="tablist" style={[styles.conmutador, { backgroundColor: theme.colors.border }]}>
       {opcion('camas', 'Camas', onCamas)}
       {opcion('estadias', textoEstadias || 'Estadías', onEstadias)}
+    </View>
+  );
+}
+
+// Campo de búsqueda de las solapas Camas y Estadías: mismo aspecto en las dos, con «X» para limpiar.
+export function BuscadorPlazas({ value, onChangeText, placeholder, accessibilityLabel }) {
+  const { theme, typography } = useTheme();
+  return (
+    <View style={[styles.buscador, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+      <Ionicons name="search" size={18} color={theme.colors.textSoft} accessible={false} importantForAccessibility="no" />
+      <TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} accessibilityLabel={accessibilityLabel}
+        placeholderTextColor={theme.colors.textSoft} autoCapitalize="none" autoCorrect={false} returnKeyType="search" maxLength={60}
+        style={[styles.buscadorTexto, { color: theme.colors.text, fontFamily: typography.medium }]} />
+      {value ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Limpiar la búsqueda" hitSlop={8} onPress={() => onChangeText('')}>
+          <Ionicons name="close-circle" size={20} color={theme.colors.textMuted} accessible={false} importantForAccessibility="no" />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -62,6 +81,8 @@ const styles = StyleSheet.create({
   conmutador: { flexDirection: 'row', borderRadius: radii.lg, padding: 4 },
   opcion: { flex: 1, alignItems: 'center', paddingVertical: 9, borderRadius: radii.md },
   opcionTexto: { fontSize: fontSizes.sm },
+  buscador: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: radii.lg, paddingHorizontal: 12, minHeight: 46 },
+  buscadorTexto: { flex: 1, fontSize: fontSizes.sm, paddingVertical: 8 },
   chip: { flex: 1, alignItems: 'center', borderWidth: 1, borderRadius: radii.lg, paddingVertical: 6 },
   chipNumero: { fontSize: fontSizes.lg },
   chipTexto: { fontSize: fontSizes.xs },

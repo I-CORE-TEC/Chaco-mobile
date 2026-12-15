@@ -11,6 +11,7 @@ import { MENSAJE_DNI_INVALIDO, dniIngresadoValido } from '../utils/dni';
 
 export const RUTAS_PLAZAS = {
   motivosEgreso: `${BASE}motivos-egreso/`,
+  egresoFormulario: (id) => `${BASE}estadias/${encodeURIComponent(id)}/egreso/formulario/`,
   egresar: (id) => `${BASE}estadias/${encodeURIComponent(id)}/egresar/`,
   plazasParaCambio: (id) => `${BASE}estadias/${encodeURIComponent(id)}/plazas-para-cambio/`,
   cambiarPlaza: (id) => `${BASE}estadias/${encodeURIComponent(id)}/cambiar-plaza/`,
@@ -37,6 +38,7 @@ export const TEXTO_SESION = 'La sesión venció: volvé a entrar.';
 export const TEXTO_REINTENTAR = 'No se pudo confirmar si la acción llegó. Actualizá el mapa antes de repetirla.';
 export const TEXTO_INGRESO_CON_ARCHIVO = 'Este ingreso se hace desde el backoffice.';
 export const TEXTO_FORMULARIO_CAMBIO = 'El formulario de ingreso cambió. Volvé a cargarlo.';
+export const TEXTO_FORMULARIO_EGRESO_CAMBIO = 'El formulario de egreso cambió. Volvé a cargarlo.';
 export const TEXTO_VALIDACION = 'El servidor rechazó algunos datos. Corregí lo marcado.';
 
 const presente = (valor) => valor !== null && valor !== undefined && !(typeof valor === 'string' && valor.trim() === '');
@@ -45,14 +47,25 @@ const texto = (valor) => (presente(valor) ? String(valor).trim() : '');
 // ---- Lecturas y envíos ----
 export const getMotivosEgreso = (opciones = {}) => conVerificacion(() => becasRequest(RUTAS_PLAZAS.motivosEgreso, opciones));
 
-// §15: `{motivo_egreso_id, destino, pertenencias_devueltas: bool, observaciones}`. No manda `fecha_egreso`
-// (el back toma ahora).
-export const cuerpoEgreso = ({ motivo_egreso_id, destino, pertenencias_devueltas, observaciones } = {}) => ({
-  motivo_egreso_id: Number(motivo_egreso_id),
-  destino: texto(destino),
-  pertenencias_devueltas: pertenencias_devueltas === true,
-  observaciones: texto(observaciones),
-});
+// §15: `{motivo_egreso_id, destino, pertenencias_devueltas: bool, observaciones, formulario?:{version,respuestas}}`.
+// No manda `fecha_egreso` (el back toma ahora). El formulario solo viaja si el tipo de dispositivo tiene uno
+// (`getFormularioEgreso` lo trajo): sin él, el cuerpo es el de siempre.
+export const cuerpoEgreso = ({ motivo_egreso_id, destino, pertenencias_devueltas, observaciones, formulario = null } = {}) => {
+  const cuerpo = {
+    motivo_egreso_id: Number(motivo_egreso_id),
+    destino: texto(destino),
+    pertenencias_devueltas: pertenencias_devueltas === true,
+    observaciones: texto(observaciones),
+  };
+  if (formulario && presente(formulario.version)) {
+    cuerpo.formulario = { version: formulario.version, respuestas: formulario.respuestas || {} };
+  }
+  return cuerpo;
+};
+
+// `{formulario: null}` si el tipo no pide formulario de egreso; si no `{formulario: {definicion, version, requiere_archivo}}`.
+export const getFormularioEgreso = (estadiaId, opciones = {}) => conVerificacion(
+  () => becasRequest(RUTAS_PLAZAS.egresoFormulario(estadiaId), opciones));
 
 export const egresarEstadia = (estadiaId, datos = {}, opciones = {}) => conVerificacion(
   () => becasRequest(RUTAS_PLAZAS.egresar(estadiaId), { ...opciones, method: 'POST', body: cuerpoEgreso(datos) }));
@@ -174,7 +187,9 @@ export const clasificarErrorPlaza = (error, contexto = 'cama') => {
   if (status === 403) return { tipo: 'reintentable', mensaje: TEXTO_REINTENTAR };
   if (status === 409 && !html && code === 'EGRESO_CON_FORMULARIO') return { tipo: 'egreso_con_formulario', mensaje: TEXTO_EGRESO_CON_FORMULARIO };
   if (status === 409 && !html && code === 'INGRESO_CON_ARCHIVO') return { tipo: 'ingreso_con_archivo', mensaje: TEXTO_INGRESO_CON_ARCHIVO };
-  if (status === 409 && !html && code === 'FORMULARIO_CAMBIO') return { tipo: 'formulario_cambio', mensaje: detalle || TEXTO_FORMULARIO_CAMBIO };
+  if (status === 409 && !html && code === 'FORMULARIO_CAMBIO') return {
+    tipo: 'formulario_cambio', mensaje: detalle || (contexto === 'estadia' ? TEXTO_FORMULARIO_EGRESO_CAMBIO : TEXTO_FORMULARIO_CAMBIO),
+  };
   if (status === 404 && !html) {
     return { tipo: 'no_encontrada', mensaje: contexto === 'estadia' ? TEXTO_NO_DISPONIBLE_ESTADIA : TEXTO_NO_DISPONIBLE_CAMA };
   }

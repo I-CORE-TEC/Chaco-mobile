@@ -3,8 +3,8 @@
 // de acá y clasifica el error con clasificarErrorPlaza (plazasAccionesApi), por status y `code`.
 import { becasRequest } from './becasApi';
 import { BASE, conVerificacion, fechaNacimientoIso } from './emergenciaApi';
-import { esCampoFirma, llevaArchivo } from './definicionFormulario';
-import { MENSAJE_DNI_INVALIDO, dniIngresadoValido } from '../utils/dni';
+import { esCampoFirma, firmanteDe, llevaArchivo } from './definicionFormulario';
+import { MENSAJE_DNI_INVALIDO, cleanDigits, dniIngresadoValido, normalizeSex, parseDniCode } from '../utils/dni';
 
 export const RUTAS_INGRESO = {
   persona: (dispositivoId) => `${BASE}dispositivos/${encodeURIComponent(dispositivoId)}/ingreso/persona/`,
@@ -52,6 +52,21 @@ export const cuerpoIngreso = ({ plazaId, ciudadanoId = null, personaNueva = null
 export const ingresarPersona = (dispositivoId, datos = {}, opciones = {}) => conVerificacion(
   () => becasRequest(RUTAS_INGRESO.ingresar(dispositivoId), { ...opciones, method: 'POST', body: cuerpoIngreso(datos) }));
 
+// ---- Lector de DNI (el mismo parser y el mismo mapeo de sexo que el relevamiento) ----
+// Lo que se leyó del código del DNI → `{dni, nombre, apellido, sexo, fecha_nacimiento}` (sexo F/M/X y fecha
+// DD/MM/AAAA, el formato que circula en `FechaInput`; el cuerpo la pasa a AAAA-MM-DD). `null` si no es un DNI válido.
+export const datosDeDniEscaneado = (data, type = '') => {
+  const leido = parseDniCode(data, String(type || '').toUpperCase());
+  if (!dniIngresadoValido(leido?.dni_numero)) return null;
+  return {
+    dni: cleanDigits(leido.dni_numero),
+    nombre: leido.nombres || '',
+    apellido: leido.apellido || '',
+    sexo: normalizeSex(leido.dni_sexo),
+    fecha_nacimiento: leido.fecha_nacimiento || '',
+  };
+};
+
 // ---- Validación del alta en el teléfono (el back vuelve a validar) ----
 // La app exige sexo y fecha de nacimiento aunque el back los acepta vacíos (decisión del PM).
 export const validarPersonaNueva = ({ dni, nombre, apellido, sexo, fecha_nacimiento } = {}, ahora = new Date()) => {
@@ -75,21 +90,23 @@ export const validarPersonaNueva = ({ dni, nombre, apellido, sexo, fecha_nacimie
 // ---- Formulario de ingreso ----
 // Archivos y firmas no se cargan desde la app en este paso (§18.2): el back ya omite los opcionales; si llegara
 // alguno, se saca de la definición para que el renderizador no lo dibuje.
-const sinArchivos = (items) => (Array.isArray(items) ? items : [])
-  .filter((item) => !(item?.tipo_item === 'campo' && llevaArchivo({ tipo: item.tipo })))
-  .map((item) => (Array.isArray(item?.items) ? { ...item, items: sinArchivos(item.items) } : item));
+// `conservarFirma`: el egreso sí dibuja los campos FIRMA (solo los ARCHIVO se sacan).
+const sinArchivos = (items, conservarFirma = false) => (Array.isArray(items) ? items : [])
+  .filter((item) => !(item?.tipo_item === 'campo' && llevaArchivo({ tipo: item.tipo }) && !(conservarFirma && esCampoFirma({ tipo: item.tipo }))))
+  .map((item) => (Array.isArray(item?.items) ? { ...item, items: sinArchivos(item.items, conservarFirma) } : item));
 
 // `{definicion, version, requiere_archivo}` → lo que dibuja la pantalla. Sin formulario: null.
-export const formularioDeIngreso = (respuesta) => {
+const formularioDe = (respuesta, conservarFirma) => {
   const f = respuesta?.formulario;
   if (!f || typeof f !== 'object') return null;
   const definicion = f.definicion && typeof f.definicion === 'object' ? f.definicion : {};
   return {
     version: f.version ?? definicion.version ?? null,
     requiereArchivo: f.requiere_archivo === true,
-    definicion: { ...definicion, items: sinArchivos(definicion.items) },
+    definicion: { ...definicion, items: sinArchivos(definicion.items, conservarFirma) },
   };
 };
+export const formularioDeIngreso = (respuesta) => formularioDe(respuesta, false);
 
 // `{clave: valor}` como las inspecciones: texto como viene, entero como número, lo vacío no se manda; los
 // campos de archivo o firma nunca viajan.
@@ -101,6 +118,33 @@ export const respuestasDeIngreso = (campos = [], efectivas = {}) => {
     const vacio = valor === null || valor === undefined || valor === '' || (Array.isArray(valor) && !valor.length);
     if (vacio) continue;
     respuestas[campo.clave] = campo.tipo === 'INT' && /^-?\d+$/.test(String(valor).trim()) ? Number(valor) : valor;
+  }
+  return respuestas;
+};
+
+// El egreso usa el mismo formulario del constructor (§15), pero dibuja los campos FIRMA: `requiere_archivo` ya
+// viene `true` solo si falta un ARCHIVO obligatorio.
+export const formularioDeEgreso = (respuesta) => formularioDe(respuesta, true);
+
+// Imagen de la firma como data URL. En web la imagen ya es un data URL; en nativo es un archivo en caché y
+// `leerBase64(uri)` (inyectado por la pantalla) lo lee.
+export const firmaADataUrl = async (item, leerBase64) => {
+  const uri = item?.dataUri || item?.uri || '';
+  if (!uri) return item;
+  if (String(uri).startsWith('data:')) return { ...item, dataUri: uri };
+  const base64 = await leerBase64(uri);
+  return { ...item, dataUri: `data:image/png;base64,${base64}` };
+};
+
+// Como `respuestasDeIngreso`, y el campo FIRMA viaja `{firma: <data URL PNG>, firmante: {nombre, dni}}` (solo si
+// hay trazo); los ARCHIVO nunca viajan.
+export const respuestasDeEgreso = (campos = [], efectivas = {}) => {
+  const respuestas = respuestasDeIngreso(campos, efectivas);
+  for (const campo of campos) {
+    if (!esCampoFirma(campo)) continue;
+    const valor = efectivas[campo.clave];
+    const imagen = valor?.dataUri || (String(valor?.uri || '').startsWith('data:') ? valor.uri : '');
+    if (imagen) respuestas[campo.clave] = { firma: imagen, firmante: firmanteDe(valor) };
   }
   return respuestas;
 };

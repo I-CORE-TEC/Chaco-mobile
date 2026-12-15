@@ -3,9 +3,9 @@ import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Refre
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import CustomButton from '../components/CustomButton';
-import { ChipResumen, ConmutadorPlazas, ErrorPlazas } from '../components/PlazasUi';
+import { BuscadorPlazas, ChipResumen, ConmutadorPlazas, ErrorPlazas } from '../components/PlazasUi';
 import {
-  accionesDePlaza, chipsDeResumen, clasificarError, detalleDeCama, estadoDePlaza, etiquetaDeCama, getMapa, textoDeCama,
+  accionesDePlaza, chipsDeResumen, clasificarError, detalleDeCama, estadoDePlaza, etiquetaDeCama, filtrarMapa, getMapa, normalizarBusqueda, textoDeCama,
   textoResumenSector,
 } from '../services/plazasApi';
 import { statusTones } from '../theme/statusBadges';
@@ -30,6 +30,7 @@ export default function PlazasMapaScreen({
   const [cargando, setCargando] = useState(!mapa);
   const [refrescando, setRefrescando] = useState(false);
   const [seleccion, setSeleccion] = useState(null);
+  const [busqueda, setBusqueda] = useState('');
   const montado = useRef(true);
   const recargaInicial = useRef(recarga);
   const alActualizar = useRef(onMapaActualizado);
@@ -154,6 +155,8 @@ export default function PlazasMapaScreen({
     );
   };
 
+  const buscando = normalizarBusqueda(busqueda) !== '';
+  const sectoresVisibles = mapa ? filtrarMapa(mapa, busqueda) : [];
   const chips = mapa ? chipsDeResumen(mapa.resumen, { todos: true }) : [];
   return (
     <>
@@ -168,7 +171,16 @@ export default function PlazasMapaScreen({
         {cargando && !mapa ? <ActivityIndicator size="large" color={theme.colors.primary} accessibilityLabel="Cargando el mapa" /> : null}
         {error ? <ErrorPlazas mensaje={error.mensaje} tono={error.tipo === 'sin_red' ? 'warning' : 'danger'}
           onReintentar={() => cargar({ silencioso: true })} /> : null}
-        {mapa ? mapa.sectores.map(sector) : null}
+        {mapa?.sectores.length ? (
+          <BuscadorPlazas value={busqueda} onChangeText={setBusqueda} placeholder="Buscar cama, nombre o DNI" accessibilityLabel="Buscar camas" />
+        ) : null}
+        {mapa ? sectoresVisibles.map(sector) : null}
+        {mapa && buscando && mapa.sectores.length && !sectoresVisibles.length ? (
+          <View style={styles.centro}>
+            <Ionicons name="search-outline" size={30} color={theme.colors.textSoft} accessible={false} importantForAccessibility="no" />
+            <Text style={[styles.sectorResumen, styles.centrado, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>{`Ninguna cama coincide con «${busqueda.trim()}».`}</Text>
+          </View>
+        ) : null}
         {mapa && !mapa.sectores.length ? (
           <View style={styles.centro}>
             <Ionicons name="bed-outline" size={30} color={theme.colors.textSoft} accessible={false} importantForAccessibility="no" />

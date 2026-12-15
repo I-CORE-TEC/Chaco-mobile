@@ -66,6 +66,13 @@ async function render(Screen, props) {
   return {tree, labels, press, botones, button, pressButton, input, escribir, close: async () => renderer.act(async () => tree.unmount())};
 }
 
+// Como en el ingreso: CampoFormulario se reemplaza por un TextInput con la etiqueta del campo; GrupoFormulario y
+// evaluarDiseno son los reales.
+const GrupoReal = ({group, renderCampo}) => React.createElement('View', null, group.items.map(item => renderCampo(item)));
+const CampoStub = ({field, value, onChange, onFirmar}) => (field.tipo === 'FIRMA'
+  ? React.createElement('CampoFirmaStub', {accessibilityLabel: field.etiqueta, value, onFirmar: item => onFirmar(field, item)})
+  : React.createElement('TextInput', {accessibilityLabel: field.etiqueta, value: String(value ?? ''), onChangeText: onChange}));
+
 async function entorno(rutas) {
   const runtime = await setup();
   runtime.setFetch(async () => response(200, {token: 'tok', user_id: 7, username: 'guardia', modulos: ['emergencia']}));
@@ -89,7 +96,13 @@ async function entorno(rutas) {
     '../components/FormInput': {__esModule: true, default: native.TextInput},
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
     '../utils/dni': {DNI_MAXLENGTH_TECLEADO: 12},
+    'expo-file-system/legacy': {readAsStringAsync: async () => 'QUJD', EncodingType: {Base64: 'base64'}},
+    '../components/FechaInput': {__esModule: true, default: 'FechaInput'},
+    '../components/formulario/CampoFormulario': {__esModule: true, default: CampoStub},
+    '../components/formulario/GrupoFormulario': {__esModule: true, default: GrupoReal},
     '../services/plazasAccionesApi': servicio,
+    '../services/plazasIngresoApi': runtime.load('./plazasIngresoApi'),
+    '../services/definicionFormulario': runtime.load('./definicionFormulario'),
   };
   return {runtime, calls, toasts, alerts, servicio, mocks};
 }
@@ -134,6 +147,25 @@ test('Cuerpos: egreso y cambio de cama', async () => {
     {motivo_egreso_id: 2, destino: 'Casa', pertenencias_devueltas: true, observaciones: ''});
   assert.equal(servicio.cuerpoEgreso({motivo_egreso_id: 1, destino: 'x'}).pertenencias_devueltas, false);
   assert.deepEqual(plano(servicio.cuerpoCambioPlaza({plaza_id: '44', motivo: ' Pedido propio '})), {plaza_id: 44, motivo: 'Pedido propio'});
+});
+
+test('Cuerpos: el egreso con formulario manda {version, respuestas} y sin formulario queda como siempre', async () => {
+  const {servicio} = await entorno(() => response(200, {}));
+  const base = {motivo_egreso_id: 2, destino: 'Casa', pertenencias_devueltas: false, observaciones: ''};
+  assert.deepEqual(plano(servicio.cuerpoEgreso({...base, formulario: {version: 3, respuestas: {c1: 'x', c2: 4}}})),
+    {motivo_egreso_id: 2, destino: 'Casa', pertenencias_devueltas: false, observaciones: '', formulario: {version: 3, respuestas: {c1: 'x', c2: 4}}});
+  assert.equal('formulario' in servicio.cuerpoEgreso({...base, formulario: null}), false);
+  assert.equal('formulario' in servicio.cuerpoEgreso(base), false);
+  assert.deepEqual(plano(servicio.cuerpoEgreso({...base, formulario: {version: 3}}).formulario), {version: 3, respuestas: {}});
+  assert.equal(servicio.RUTAS_PLAZAS.egresoFormulario(12), '/api/emergencia/estadias/12/egreso/formulario/');
+});
+
+test('Errores: FORMULARIO_CAMBIO del egreso usa el detalle del servidor o el texto del egreso', async () => {
+  const {servicio} = await entorno(() => response(200, {}));
+  const c = (payload, contexto) => servicio.clasificarErrorPlaza({status: 409, payload}, contexto);
+  assert.equal(c({code: 'FORMULARIO_CAMBIO', detail: 'El formulario de egreso cambió. Volvé a cargarlo.'}, 'estadia').tipo, 'formulario_cambio');
+  assert.equal(c({code: 'FORMULARIO_CAMBIO'}, 'estadia').mensaje, 'El formulario de egreso cambió. Volvé a cargarlo.');
+  assert.equal(c({code: 'FORMULARIO_CAMBIO'}, 'cama').mensaje, 'El formulario de ingreso cambió. Volvé a cargarlo.');
 });
 
 test('Las acciones de cama van a las rutas del contrato §15 y §16', async () => {
@@ -304,6 +336,208 @@ test('Egreso: 400 VALIDACION marca el campo; mientras envía el botón queda des
     await renderer.act(async () => { await enviarDos; await esperar(5); });
     assert.equal(ui.calls.filter(c => c.method === 'POST').length, 1);
     assert.ok(ui.labels().includes('Destino no válido.'));
+    assert.equal(ui.listos.length, 0);
+  } finally { await ui.close(); }
+});
+
+// ---- Egreso con formulario del tipo ----
+
+const FORM_EGRESO = (version = 3, extra = {}) => ({formulario: {version, requiere_archivo: false, ...extra, definicion: {version, canal: null, destinos_siis: [], items: [
+  {tipo_item: 'grupo', clave: 'g1', titulo: 'Datos del egreso', items: [
+    {tipo_item: 'campo', clave: 'c1', texto: 'Estado de salud al egreso', tipo: 'STRING', obligatorio: true},
+    {tipo_item: 'campo', clave: 'c2', texto: 'Cantidad de bolsos', tipo: 'INT', obligatorio: false},
+    {tipo_item: 'campo', clave: 'c3', texto: 'Foto del DNI', tipo: 'ARCHIVO', obligatorio: false}]}]}}});
+const FORM_FIRMA = (obligatorio = true, extra = {}) => ({formulario: {version: 6, requiere_archivo: false, ...extra, definicion: {version: 6, canal: null, destinos_siis: [], items: [
+  {tipo_item: 'grupo', clave: 'g1', titulo: 'Conformidad', items: [
+    {tipo_item: 'campo', clave: 'c5', texto: 'Firma de conformidad', tipo: 'FIRMA', obligatorio}]}]}}});
+const PNG_B64 = 'iVBORw0KGgo=';
+const firmar = async (ui, item) => {
+  const nodo = ui.tree.root.findAllByType('CampoFirmaStub')[0];
+  assert.ok(nodo, 'No se dibujó el campo de firma');
+  await renderer.act(async () => { await nodo.props.onFirmar(item); await esperar(5); });
+};
+const rutasForm = (form, extra = () => null) => rutasEgreso((call) => (call.url.endsWith('/egreso/formulario/') ? response(200, form) : extra(call)));
+const llenarBase = async (ui) => {
+  await ui.press('Motivo: Abandono');
+  await ui.escribir('Destino', 'Casa');
+};
+
+test('Egreso con formulario: se pide al abrir, se dibuja sin archivos y el envío lleva {version, respuestas}', async () => {
+  const ui = await montarEgreso(rutasForm(FORM_EGRESO(3)));
+  try {
+    assert.ok(ui.calls.some(c => c.url === '/api/emergencia/estadias/12/egreso/formulario/' && c.method === 'GET'));
+    assert.ok(ui.input('Estado de salud al egreso') && ui.input('Cantidad de bolsos'));
+    assert.equal(ui.input('Foto del DNI'), undefined, 'archivos y firmas no se dibujan');
+    await llenarBase(ui);
+    await ui.escribir('Estado de salud al egreso', 'Estable');
+    await ui.escribir('Cantidad de bolsos', '2');
+    await ui.pressButton('Registrar egreso');
+    await confirmar(ui.alerts, 'Registrar egreso');
+    const post = ui.calls.find(c => c.method === 'POST');
+    assert.equal(post.url, '/api/emergencia/estadias/12/egresar/');
+    assert.deepEqual(post.body, {motivo_egreso_id: 2, destino: 'Casa', pertenencias_devueltas: false, observaciones: '',
+      formulario: {version: 3, respuestas: {c1: 'Estable', c2: 2}}});
+    assert.deepEqual(ui.listos, [MAPA]);
+  } finally { await ui.close(); }
+});
+
+test('Egreso con formulario: un obligatorio vacío no pide confirmación ni manda', async () => {
+  const ui = await montarEgreso(rutasForm(FORM_EGRESO(3)));
+  try {
+    await llenarBase(ui);
+    await ui.pressButton('Registrar egreso');
+    assert.equal(ui.alerts.length, 0);
+    assert.equal(ui.calls.filter(c => c.method === 'POST').length, 0);
+    assert.ok(ui.labels().includes('Falta completar'));
+  } finally { await ui.close(); }
+});
+
+test('Egreso sin formulario ({formulario: null}): el cuerpo no lleva la clave formulario', async () => {
+  const ui = await montarEgreso(rutasForm({formulario: null}));
+  try {
+    await llenarBase(ui);
+    await ui.pressButton('Registrar egreso');
+    await confirmar(ui.alerts, 'Registrar egreso');
+    assert.equal('formulario' in ui.calls.find(c => c.method === 'POST').body, false);
+  } finally { await ui.close(); }
+});
+
+test('Egreso con archivo obligatorio: avisa antes de llenar nada y el botón queda deshabilitado', async () => {
+  const ui = await montarEgreso(rutasForm(FORM_EGRESO(3, {requiere_archivo: true})));
+  try {
+    assert.ok(ui.labels().includes('Este egreso se registra desde el backoffice.'));
+    assert.equal(ui.button('Registrar egreso').props.disabled, true);
+    await llenarBase(ui);
+    await renderer.act(async () => { await ui.button('Registrar egreso').props.onPress(); });
+    assert.equal(ui.alerts.length, 0);
+    assert.equal(ui.calls.filter(c => c.method === 'POST').length, 0);
+  } finally { await ui.close(); }
+});
+
+test('Egreso: 409 FORMULARIO_CAMBIO recarga el formulario, conserva lo escrito y reenvía con la versión nueva', async () => {
+  let version = 3;
+  const ui = await montarEgreso(rutasEgreso((call) => {
+    if (call.url.endsWith('/egreso/formulario/')) return response(200, FORM_EGRESO(version));
+    if (call.method === 'POST' && call.body.formulario.version === 3) {
+      return response(409, {code: 'FORMULARIO_CAMBIO', detail: 'El formulario de egreso cambió. Volvé a cargarlo.'});
+    }
+    return null;
+  }));
+  try {
+    await llenarBase(ui);
+    await ui.escribir('Estado de salud al egreso', 'Estable');
+    version = 4;
+    await ui.pressButton('Registrar egreso');
+    await confirmar(ui.alerts, 'Registrar egreso');
+    assert.ok(ui.labels().includes('El formulario de egreso cambió. Volvé a cargarlo.'));
+    assert.equal(ui.input('Estado de salud al egreso').props.value, 'Estable', 'conserva lo escrito');
+    assert.equal(ui.input('Destino').props.value, 'Casa');
+    assert.equal(ui.listos.length, 0);
+    await ui.pressButton('Registrar egreso');
+    await confirmar(ui.alerts, 'Registrar egreso');
+    const envios = ui.calls.filter(c => c.method === 'POST');
+    assert.equal(envios.length, 2);
+    assert.deepEqual(envios[1].body.formulario, {version: 4, respuestas: {c1: 'Estable'}});
+    assert.deepEqual(ui.listos, [MAPA]);
+  } finally { await ui.close(); }
+});
+
+test('Egreso: 400 con claves marca el error en cada campo del formulario', async () => {
+  const ui = await montarEgreso(rutasForm(FORM_EGRESO(3), call => (call.method === 'POST'
+    ? response(400, {code: 'VALIDACION', detail: 'Estado de salud al egreso: valor no válido.', claves: {c1: 'Valor no válido.'}}) : null)));
+  try {
+    await llenarBase(ui);
+    await ui.escribir('Estado de salud al egreso', 'x');
+    await ui.pressButton('Registrar egreso');
+    await confirmar(ui.alerts, 'Registrar egreso');
+    assert.ok(ui.labels().includes('Valor no válido.'));
+    assert.equal(ui.listos.length, 0);
+  } finally { await ui.close(); }
+});
+
+test('Egreso: si el formulario no se puede pedir, avisa y deja reintentar sin mostrar el egreso a medias', async () => {
+  let falla = true;
+  const ui = await montarEgreso(rutasEgreso(call => (call.url.endsWith('/egreso/formulario/')
+    ? (falla ? response(403, {code: 'SIN_PERMISO', detail: 'No tenés permiso para registrar egresos en este dispositivo.'}) : response(200, {formulario: null}))
+    : null)));
+  try {
+    assert.ok(ui.labels().includes('No tenés permiso para registrar egresos en este dispositivo.'));
+    assert.equal(ui.button('Registrar egreso'), undefined);
+    falla = false;
+    await ui.pressButton('Reintentar');
+    assert.ok(ui.button('Registrar egreso'));
+  } finally { await ui.close(); }
+});
+
+test('Egreso con FIRMA: se dibuja y el envío lleva {firma: data URL, firmante} (web: la imagen ya es data URL)', async () => {
+  const ui = await montarEgreso(rutasForm(FORM_FIRMA()));
+  try {
+    await llenarBase(ui);
+    await firmar(ui, {uri: 'data:image/png;base64,' + PNG_B64, fileName: 'firma-c5.png', firmante: {nombre: ' Ramón Benítez ', dni: '30.123.456'}});
+    await ui.pressButton('Registrar egreso');
+    await confirmar(ui.alerts, 'Registrar egreso');
+    const post = ui.calls.find(c => c.method === 'POST');
+    assert.deepEqual(post.body.formulario, {version: 6, respuestas: {c5: {firma: 'data:image/png;base64,' + PNG_B64, firmante: {nombre: 'Ramón Benítez', dni: '30123456'}}}});
+    assert.deepEqual(ui.listos, [MAPA]);
+  } finally { await ui.close(); }
+});
+
+test('Egreso con FIRMA en nativo: el archivo en caché se lee y viaja como data URL PNG', async () => {
+  const ui = await montarEgreso(rutasForm(FORM_FIRMA()));
+  try {
+    await llenarBase(ui);
+    await firmar(ui, {uri: 'file:///cache/firma-c5.png', firmante: {nombre: 'Ana Gómez', dni: '27111222'}});
+    await ui.pressButton('Registrar egreso');
+    await confirmar(ui.alerts, 'Registrar egreso');
+    const post = ui.calls.find(c => c.method === 'POST');
+    assert.equal(post.body.formulario.respuestas.c5.firma, 'data:image/png;base64,QUJD');
+    assert.deepEqual(post.body.formulario.respuestas.c5.firmante, {nombre: 'Ana Gómez', dni: '27111222'});
+  } finally { await ui.close(); }
+});
+
+test('Egreso con FIRMA obligatoria sin trazo, o sin nombre o DNI: no envía y lo dice en «Falta completar»', async () => {
+  const ui = await montarEgreso(rutasForm(FORM_FIRMA()));
+  try {
+    await llenarBase(ui);
+    await ui.pressButton('Registrar egreso');
+    assert.equal(ui.alerts.length, 0);
+    assert.equal(ui.calls.filter(c => c.method === 'POST').length, 0);
+    assert.ok(ui.labels().includes('Falta completar'));
+    assert.ok(ui.labels().some(t => t.includes('Firma de conformidad: Falta la firma')), ui.labels().join(' | '));
+    await firmar(ui, {uri: 'data:image/png;base64,' + PNG_B64, firmante: {nombre: '', dni: '30123456'}});
+    await ui.pressButton('Registrar egreso');
+    assert.ok(ui.labels().some(t => t.includes('Falta el nombre y apellido de quien firma')));
+    await firmar(ui, {uri: 'data:image/png;base64,' + PNG_B64, firmante: {nombre: 'Ana', dni: '12'}});
+    await ui.pressButton('Registrar egreso');
+    assert.equal(ui.alerts.length, 0);
+    assert.equal(ui.calls.filter(c => c.method === 'POST').length, 0);
+  } finally { await ui.close(); }
+});
+
+test('Egreso con FIRMA opcional vacía: no viaja la clave; con FIRMA obligatoria y requiere_archivo=false deja egresar', async () => {
+  const ui = await montarEgreso(rutasForm(FORM_FIRMA(false)));
+  try {
+    await llenarBase(ui);
+    await ui.pressButton('Registrar egreso');
+    await confirmar(ui.alerts, 'Registrar egreso');
+    assert.deepEqual(ui.calls.find(c => c.method === 'POST').body.formulario, {version: 6, respuestas: {}});
+  } finally { await ui.close(); }
+  const bloqueado = await montarEgreso(rutasForm(FORM_FIRMA(true, {requiere_archivo: false})));
+  try {
+    assert.ok(!bloqueado.labels().includes('Este egreso se registra desde el backoffice.'));
+    assert.equal(bloqueado.button('Registrar egreso').props.disabled, false);
+  } finally { await bloqueado.close(); }
+});
+
+test('Egreso: 400 con claves de la firma se pinta en el campo', async () => {
+  const ui = await montarEgreso(rutasForm(FORM_FIRMA(), call => (call.method === 'POST'
+    ? response(400, {code: 'VALIDACION', detail: 'Firma inválida.', claves: {c5: 'La firma no es una imagen PNG válida.'}}) : null)));
+  try {
+    await llenarBase(ui);
+    await firmar(ui, {uri: 'data:image/png;base64,' + PNG_B64, firmante: {nombre: 'Ana', dni: '27111222'}});
+    await ui.pressButton('Registrar egreso');
+    await confirmar(ui.alerts, 'Registrar egreso');
+    assert.ok(ui.labels().includes('La firma no es una imagen PNG válida.'));
     assert.equal(ui.listos.length, 0);
   } finally { await ui.close(); }
 });

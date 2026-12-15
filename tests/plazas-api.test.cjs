@@ -155,6 +155,41 @@ test('filtros de estadías: estado, sector y página en la consulta', async () =
   assert.equal(p.armarQueryEstadias({sector: 0}), '?estado=activa&sector=0');
 });
 
+test('buscador de estadías: q recortado, solo con 2 o más caracteres y codificado, antes de la página', async () => {
+  const {p} = await preparar();
+  assert.equal(p.armarQueryEstadias({q: '  ramirez  '}), '?estado=activa&q=ramirez');
+  assert.equal(p.armarQueryEstadias({q: 'r'}), '?estado=activa');
+  assert.equal(p.armarQueryEstadias({q: '  a '}), '?estado=activa');
+  assert.equal(p.armarQueryEstadias({q: ''}), '?estado=activa');
+  assert.equal(p.armarQueryEstadias({q: 'ramirez lucas'}), '?estado=activa&q=ramirez%20lucas');
+  assert.equal(p.armarQueryEstadias({q: '30.123'}), '?estado=activa&q=30.123');
+  assert.equal(p.armarQueryEstadias({estado: 'egresada', sector: 4, q: 'ñu', page: 2}), '?estado=egresada&sector=4&q=%C3%B1u&page=2');
+});
+
+const MAPA_BUSCAR = {sectores: [
+  {id: 1, nombre: 'Aula 1', plazas: [
+    {id: 1, codigo: 'A1-01', persona: {nombre: 'Benítez, Ramón', dni: '30123456'}},
+    {id: 2, codigo: 'A1-02', persona: null},
+    {id: 3, codigo: 'A1-05', persona: {nombre: 'Gómez, Lucía', dni: null}}]},
+  {id: 2, nombre: 'Aula 2', plazas: [{id: 4, codigo: 'B2-01', persona: {nombre: 'Ramírez, Lucas', dni: '27999888'}}]}]};
+const idsFiltrados = (p, q) => p.filtrarMapa(MAPA_BUSCAR, q).map(s => s.plazas.map(x => x.id));
+
+test('filtrarMapa: código, nombre sin acentos ni mayúsculas en cualquier orden, y DNI con o sin puntos', async () => {
+  const {p} = await preparar();
+  assert.equal(p.filtrarMapa(MAPA_BUSCAR, '').length, 2);
+  assert.equal(p.filtrarMapa(MAPA_BUSCAR, '   ').length, 2);
+  assert.deepEqual(idsFiltrados(p, 'a1-05'), [[3]]);
+  assert.deepEqual(idsFiltrados(p, 'BENITEZ'), [[1]]);
+  assert.deepEqual(idsFiltrados(p, 'lucas ramirez'), [[4]]);
+  assert.deepEqual(idsFiltrados(p, 'lucia gomez'), [[3]]);
+  assert.deepEqual(idsFiltrados(p, '30.123.456'), [[1]]);
+  assert.deepEqual(idsFiltrados(p, '999'), [[4]]);
+  assert.deepEqual(idsFiltrados(p, 'zzz'), []);
+  assert.deepEqual(idsFiltrados(p, 'a1'), [[1, 2, 3]], 'oculta el sector B sin coincidencias');
+  igual(p.filtrarMapa(null, 'x'), []);
+  assert.equal(p.filtrarMapa(MAPA_BUSCAR, 'ramon')[0].nombre, 'Aula 1', 'conserva los datos del sector');
+});
+
 test('paginado DRF: página siguiente, sin repetir estadías y con «hay más»', async () => {
   const {r, p} = await preparar();
   const item = (id, extra = {}) => ({id, persona: {nombre: `P${id}`, dni: null}, sector: {id: 1, nombre: 'Aula 1'},
