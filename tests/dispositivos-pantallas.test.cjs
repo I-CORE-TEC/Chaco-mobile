@@ -640,3 +640,41 @@ test('claveAviso: el texto solo; con repetidos suma el orden y no hay claves dup
   assert.deepEqual(claves, ['a', 'b', 'a#1', 'a#2']);
   assert.equal(new Set(claves).size, claves.length);
 });
+
+// Grupo repetible (issue 1499 del back): agregar y quitar filas, lo que falta con su fila y el envío
+// con la forma del back.
+const FORMULARIO_LOOP = {version: 12, definicion: {version: 12, items: [{tipo: 'grupo', clave: 'g-amb', titulo: 'Ambientes',
+  canal: 'ambos', repetible: {etiqueta_fila: 'Ambiente', texto_boton: 'Agregar ambiente', maximo: 50}, items: [
+    {tipo_item: 'campo', clave: 'cp-amb', texto: 'Nombre del ambiente', tipo: 'STRING', obligatorio: true, canal: 'ambos'},
+    {tipo_item: 'campo', clave: 'cp-m2', texto: 'Metros', tipo: 'INT', canal: 'ambos'},
+  ]}]}};
+
+test('Completar: un grupo repetible agrega y quita filas, exige por fila y manda las filas', async () => {
+  const ui = await mountCompletar(inspeccion(1, 'Escuela A', {formulario: FORMULARIO_LOOP}));
+  try {
+    assert.ok(ui.labels().includes('Todavía no hay filas cargadas.'));
+    await ui.pressButton('Agregar ambiente');
+    await ui.pressButton('Agregar ambiente');
+    assert.ok(ui.labels().includes('Ambiente 1'));
+    assert.ok(ui.labels().includes('Ambiente 2'));
+    await ui.press('Baja');
+    await ui.pressButton('Confirmar y enviar');
+    assert.equal(ui.calls.enviados.length, 0);
+    assert.ok(ui.labels().includes('• Nombre del ambiente (Ambiente 2): Este campo es obligatorio.'));
+
+    await ui.escribir('Nombre del ambiente (Ambiente 1)', 'Cocina');
+    await ui.escribir('Metros (Ambiente 1)', '12');
+    // Quitar la segunda fila se lleva su faltante.
+    const quitar = ui.tree.root.findAllByType('CustomButton').filter(node => node.props.title === 'Quitar');
+    assert.equal(quitar.length, 2);
+    await renderer.act(async () => {quitar[1].props.onPress();});
+    assert.equal(ui.labels().includes('Ambiente 2'), false);
+
+    await ui.pressButton('Confirmar y enviar');
+    assert.equal(ui.calls.enviados.length, 1);
+    const [, datos] = ui.calls.enviados[0];
+    const [fila] = JSON.parse(JSON.stringify(datos.respuestas['g-amb']));
+    assert.match(fila._fila, /^[0-9a-f-]{36}$/);
+    assert.deepEqual({...fila, _fila: 'x'}, {_fila: 'x', 'cp-amb': 'Cocina', 'cp-m2': 12});
+  } finally {await ui.close();}
+});

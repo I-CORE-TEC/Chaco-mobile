@@ -8,7 +8,7 @@ import { validateAttachmentMetadata } from './formularioSync';
 import { openSqliteSerialized, serializeSqliteAccess } from './sqliteAccess';
 import { esSinModulo, notificarSinModulo as avisarSinModulo, subscribeSinModulo } from './sinModulo';
 import { persistWebAttachment } from './webAttachments';
-import { firmanteDe } from './definicionFormulario';
+import { firmanteDe, partesDeCelda } from './definicionFormulario';
 
 // Módulo Relevamiento de Dispositivos: caché de inspecciones y cola de envíos offline.
 // Va aparte del de Becas: base, carpeta de archivos y rutas propias.
@@ -454,7 +454,7 @@ export const getCargaRechazada = async (inspeccionId) => {
   const respuestas = Object.fromEntries(Object.entries(payload.respuestas || {})
     .filter(([, valor]) => !valor?.archivo_adjunto));
   const archivos = Object.fromEntries((payload.archivos || []).filter((item) => item.clave)
-    .map((item) => [item.clave, { uri: item.uri, fileName: item.fileName, mimeType: item.mimeType, size: item.size,
+    .map((item) => [item.celda || item.clave, { uri: item.uri, fileName: item.fileName, mimeType: item.mimeType, size: item.size,
       ...(item.firmante ? { firmante: item.firmante } : {}) }]));
   const fotos = (payload.fotos || []).map((item) => ({
     id: item.id, uri: item.uri, fileName: item.fileName, mimeType: item.mimeType, size: item.size,
@@ -577,11 +577,25 @@ export const enviarResultado = async (inspeccionId, {
       if (!archivo?.uri) continue;
       // Una FIRMA sube su PNG como cualquier adjunto y en la respuesta lleva { nombre, dni }.
       const firmante = archivo.firmante ? firmanteDe(archivo) : null;
-      const item = await prepararArchivo(archivo, { id: `a${adjuntos.length}`, clave, ...(firmante ? { firmante } : {}) });
+      // La celda de un grupo repetible (`<loop>::<fila>::<campo>`) sube con la clave del campo y su
+      // fila (issue 1499 del back); `celda` es lo que la pantalla usa para recuperarla.
+      const celda = partesDeCelda(clave);
+      const item = await prepararArchivo(archivo, {
+        id: `a${adjuntos.length}`,
+        clave: celda ? celda.campo : clave,
+        ...(celda ? { fila: celda.fila, celda: clave } : {}),
+        ...(firmante ? { firmante } : {}),
+      });
       adjuntos.push(item);
       // Igual que Becas: el archivo viaja aparte y en la respuesta va el marcador.
-      respuestasEnviar = { ...respuestasEnviar,
-        [clave]: firmante || { archivo_adjunto: true, nombre: item.fileName } };
+      const marcador = firmante || { archivo_adjunto: true, nombre: item.fileName };
+      if (celda) {
+        const filas = Array.isArray(respuestasEnviar?.[celda.loop]) ? respuestasEnviar[celda.loop] : [];
+        respuestasEnviar = { ...respuestasEnviar, [celda.loop]: filas.map((fila) => (
+          String(fila?._fila) === celda.fila ? { ...fila, [celda.campo]: marcador } : fila)) };
+      } else {
+        respuestasEnviar = { ...respuestasEnviar, [clave]: marcador };
+      }
     }
   }
   const fotosFinal = [];
@@ -664,7 +678,7 @@ const subirItem = async (inspeccionId, tipo, item) => {
     if (!info.exists) throw createError(ERROR_ARCHIVO_LOCAL_FALTANTE, 'Adjunto no disponible, volvé a adjuntarlo');
   }
   const fields = tipo === 'adjuntos'
-    ? { clave: item.clave, uuid_cliente: item.uuid_cliente }
+    ? { clave: item.clave, uuid_cliente: item.uuid_cliente, ...(item.fila ? { fila: item.fila } : {}) }
     : { uuid_cliente: item.uuid_cliente, descripcion: item.descripcion || null };
   return becasUploadFile(rutaInspeccion(inspeccionId, `${tipo}/`), {
     fileUri: item.uri, fileName: item.fileName, mimeType: item.mimeType, fields,

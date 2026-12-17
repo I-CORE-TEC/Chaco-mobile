@@ -730,3 +730,39 @@ test('sin la clave avisos (back viejo) el envio trae una lista vacia', async () 
   await d.syncPendientes();
   assert.deepEqual([...(await d.getEstadoEnvio(5)).avisos], []);
 });
+
+// Grupo repetible (issue 1499 del back): el archivo de una celda llega como `<loop>::<fila>::<campo>`,
+// sube con la clave del campo y su fila, deja el marcador en esa fila y vuelve con su celda.
+test('grupo repetible: el archivo de una fila sube con su fila y una carga rechazada lo devuelve a su celda', async () => {
+  const fila = '6f1c0d3e-2b44-4f0e-9a51-1b2c3d4e5f60';
+  const {r, d, enviar} = await preparar({
+    respuestas: {'cp-techo': 'Bueno', 'g-ambientes': [{_fila: fila, 'cp-nombre': 'Cocina'}]},
+    archivos: {[`g-ambientes::${fila}::cp-foto`]: archivo('cocina.jpg')}, fotos: [],
+  });
+  await enviar();
+  const op = payloadOf(r);
+  assert.deepEqual(JSON.parse(JSON.stringify(op.respuestas['g-ambientes'])),
+    [{_fila: fila, 'cp-nombre': 'Cocina', 'cp-foto': {archivo_adjunto: true, nombre: 'cocina.jpg'}}]);
+  assert.equal(op.archivos[0].clave, 'cp-foto');
+  assert.equal(op.archivos[0].fila, fila);
+
+  const calls = router(r, async (call) => (sufijo(call) === 'resultado/' ? OK_RESULTADO(call) : OK_ARCHIVO(call)));
+  assert.equal((await d.syncPendientes()).synced, 1);
+  const adjunto = escritos(calls).find((call) => sufijo(call) === 'adjuntos/');
+  assert.deepEqual(campos(adjunto), {clave: 'cp-foto', uuid_cliente: op.archivos[0].uuid_cliente, fila});
+});
+
+test('grupo repetible: una carga rechazada devuelve el archivo de la fila con la clave de su celda', async () => {
+  const fila = '6f1c0d3e-2b44-4f0e-9a51-1b2c3d4e5f60';
+  const {r, d, enviar} = await preparar({
+    respuestas: {'cp-techo': 'Bueno', 'g-ambientes': [{_fila: fila}]},
+    archivos: {[`g-ambientes::${fila}::cp-foto`]: archivo('cocina.jpg')}, fotos: [],
+  });
+  await enviar();
+  router(r, async () => response(400, {detail: 'Falta algo.'}));
+  await d.syncPendientes();
+  const previa = await d.getCargaRechazada(5);
+  assert.equal(previa.archivos[`g-ambientes::${fila}::cp-foto`].fileName, 'cocina.jpg');
+  assert.equal(utilidades().combinarCargaPrevia({previa: {...previa, respuestas: {}},
+    claves: ['cp-techo', 'g-ambientes']}).valores[`g-ambientes::${fila}::cp-foto`].fileName, 'cocina.jpg');
+});

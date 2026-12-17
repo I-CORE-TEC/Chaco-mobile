@@ -14,7 +14,7 @@ import {
   SEXOS_INGRESO, bloqueoDePersona, buscarPersonaIngreso, datosDeDniEscaneado, formularioDeIngreso, getFormularioIngreso, ingresarPersona,
   TEXTO_SIN_PERMISO_ALTA, normalizarBusquedaPersona, MENSAJE_DNI_INVALIDO, dniIngresadoValido, respuestasDeIngreso, validarPersonaNueva, vistaDePersona,
 } from '../services/plazasIngresoApi';
-import { evaluarDiseno, problemasDelDiseno } from '../services/definicionFormulario';
+import { evaluarDiseno, problemasDeLaCarga } from '../services/definicionFormulario';
 import { dniConPuntos } from '../services/plazasApi';
 import { DNI_MAXLENGTH_TECLEADO } from '../utils/dni';
 import { keyboardDismissModeFor } from '../utils/teclado';
@@ -195,7 +195,7 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
     if (ocupado) return;
     setIntentadoForm(true);
     setClavesServidor({});
-    if (!diseno || problemasDelDiseno(diseno.campos, diseno.efectivas).length) return;
+    if (!diseno || problemasDeLaCarga(diseno).length) return;
     setPaso('confirmar');
   };
 
@@ -203,7 +203,7 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   const cuerpoDatos = () => ({
     plazaId: plaza?.id,
     ...(persona ? { ciudadanoId: persona.id } : { personaNueva: datosAlta }),
-    formulario: formulario && diseno ? { version: formulario.version, respuestas: respuestasDeIngreso(diseno.campos, diseno.efectivas) } : null,
+    formulario: formulario && diseno ? { version: formulario.version, respuestas: respuestasDeIngreso(diseno.campos, diseno.efectivas, diseno.grupos) } : null,
   });
 
   const tratarErrorDeEnvio = async (c) => {
@@ -402,7 +402,7 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
       {clavesServidor[field.clave] ? mensajes([clavesServidor[field.clave]], `clave:${field.clave}`) : null}
     </View>
   );
-  const faltantes = intentadoForm && diseno ? problemasDelDiseno(diseno.campos, diseno.efectivas) : [];
+  const faltantes = intentadoForm && diseno ? problemasDeLaCarga(diseno) : [];
 
   const vistaFormulario = !formulario ? null : formulario.requiereArchivo ? (
     <View style={tarjeta}>
@@ -412,6 +412,7 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
     <>
       {diseno ? diseno.grupos.map((grupo) => (
         <GrupoFormulario key={grupo.clave} group={grupo} renderCampo={renderCampo}
+          valores={valores} onFilas={setValores}
           onEnlaceFallido={() => showToast({ type: 'error', message: 'No se pudo abrir el enlace.' })} />
       )) : null}
       {faltantes.length ? (

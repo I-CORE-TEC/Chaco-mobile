@@ -176,7 +176,12 @@ export const prepararAsset = (asset = {}, { tipo = 'foto' } = {}) => {
 export const combinarCargaPrevia = ({ borrador = null, previa = null, claves = [] } = {}) => {
   if (!borrador && !previa) return null;
   const vigentes = new Set(claves);
-  const filtrar = (mapa = {}) => Object.fromEntries(Object.entries(mapa).filter(([clave]) => vigentes.has(clave)));
+  // Una celda de un loop (`<loop>::<fila>::<campo>`) vale si su loop sigue en el formulario.
+  const vigente = (clave) => {
+    const partes = String(clave).split('::');
+    return vigentes.has(clave) || (partes.length === 3 && vigentes.has(partes[0]));
+  };
+  const filtrar = (mapa = {}) => Object.fromEntries(Object.entries(mapa).filter(([clave]) => vigente(clave)));
   if (!previa) {
     return { valores: borrador.valores || {}, criticidad: borrador.criticidad || '',
       observaciones: borrador.observaciones || '', fotos: borrador.fotos || [],
