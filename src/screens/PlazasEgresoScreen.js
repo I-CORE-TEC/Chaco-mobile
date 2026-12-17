@@ -13,7 +13,7 @@ import {
   intentarAccion, validarEgreso,
 } from '../services/plazasAccionesApi';
 import { firmaADataUrl, formularioDeEgreso, respuestasDeEgreso } from '../services/plazasIngresoApi';
-import { evaluarDiseno, problemasDelDiseno } from '../services/definicionFormulario';
+import { evaluarDiseno, problemasDeLaCarga } from '../services/definicionFormulario';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes, radii } from '../theme';
 
@@ -96,7 +96,7 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
   const bloqueadoPorArchivo = formulario?.requiereArchivo === true;
   const datos = {
     motivo_egreso_id: motivoId, destino, pertenencias_devueltas: pertenencias === true, observaciones,
-    formulario: formulario && diseno ? { version: formulario.version, respuestas: respuestasDeEgreso(diseno.campos, diseno.efectivas) } : null,
+    formulario: formulario && diseno ? { version: formulario.version, respuestas: respuestasDeEgreso(diseno.campos, diseno.efectivas, diseno.grupos) } : null,
   };
   const erroresCliente = intentado ? validarEgreso(datos) : {};
   const errorDe = (campo) => [...(erroresCliente[campo] || []), ...(erroresServidor[campo] || [])];
@@ -152,7 +152,7 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
     setClavesServidor({});
     if (bloqueadoPorArchivo) return;
     if (Object.keys(validarEgreso(datos)).length) return;
-    if (diseno && problemasDelDiseno(diseno.campos, diseno.efectivas).length) return;
+    if (diseno && problemasDeLaCarga(diseno).length) return;
     const nombre = persona?.nombre || 'la persona';
     showAlert('Registrar egreso', `Se registra el egreso de ${nombre}${codigo ? ` y la cama ${codigo} queda libre` : ''}. No se puede deshacer desde la app.`, [
       { text: 'Revisar', style: 'cancel' },
@@ -217,7 +217,7 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
       {clavesServidor[field.clave] ? mensajes([clavesServidor[field.clave]], `clave:${field.clave}`) : null}
     </View>
   );
-  const faltantes = intentadoForm && diseno ? problemasDelDiseno(diseno.campos, diseno.efectivas) : [];
+  const faltantes = intentadoForm && diseno ? problemasDeLaCarga(diseno) : [];
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: theme.colors.background }} contentContainerStyle={styles.content}
@@ -270,6 +270,7 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
         </View>
       ) : diseno ? diseno.grupos.map((grupo) => (
         <GrupoFormulario key={grupo.clave} group={grupo} renderCampo={renderCampo}
+          valores={valores} onFilas={setValores}
           onEnlaceFallido={() => showToast({ type: 'error', message: 'No se pudo abrir el enlace.' })} />
       )) : null}
       {faltantes.length ? (

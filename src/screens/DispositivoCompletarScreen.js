@@ -11,7 +11,7 @@ import CampoFormulario from '../components/formulario/CampoFormulario';
 import GrupoFormulario from '../components/formulario/GrupoFormulario';
 import * as ImagePicker from '../services/imagePicker';
 import * as DocumentPicker from '../services/documentPicker';
-import { evaluarDiseno, problemasDelDiseno, camposDelDiseno, esCampoFirma, firmanteDe, llevaArchivo } from '../services/definicionFormulario';
+import { evaluarDiseno, problemasDeLaCarga, esCampoFirma, firmanteDe, llevaArchivo, clavesVigentes, respuestasAplanadas, esLoop, claveDeCelda } from '../services/definicionFormulario';
 import { getInspeccion, enviarResultado, getCargaRechazada } from '../services/dispositivosService';
 import {
   leerBorrador, guardarBorrador, borrarBorrador, copiarParaBorrador, borrarArchivoDelBorrador,
@@ -67,8 +67,11 @@ export default function DispositivoCompletarScreen({ inspeccionId, onTerminar, o
         // borrador: en la PWA el borrador no guarda fotos ni archivos y se perderían al reenviar.
         const previa = !borrador || borrador.sinArchivos ? await getCargaRechazada(inspeccionId) : null;
         if (!activo) return;
-        const claves = camposDelDiseno(result.formulario?.definicion).map((campo) => campo.clave);
-        const carga = combinarCargaPrevia({ borrador, previa, claves });
+        const definicion = result.formulario?.definicion;
+        const claves = clavesVigentes(definicion);
+        // Las filas de un grupo repetible vuelven como celdas, igual que las arma la pantalla.
+        const previaPlana = previa ? { ...previa, respuestas: respuestasAplanadas(definicion, previa.respuestas) } : null;
+        const carga = combinarCargaPrevia({ borrador, previa: previaPlana, claves });
         if (carga) {
           setValores(carga.valores);
           setCriticidad(carga.criticidad);
@@ -240,7 +243,7 @@ export default function DispositivoCompletarScreen({ inspeccionId, onTerminar, o
   // ---- Envío ----
   const calcularFaltantes = () => [
     ...(criticidad ? [] : ['Criticidad: elegí Baja, Media o Alta.']),
-    ...(diseno ? problemasDelDiseno(diseno.campos, diseno.efectivas) : []),
+    ...(diseno ? problemasDeLaCarga(diseno) : []),
   ];
 
   const armarResultado = () => {
@@ -255,6 +258,27 @@ export default function DispositivoCompletarScreen({ inspeccionId, onTerminar, o
       } else if (!vacio(valor)) {
         respuestas[campo.clave] = campo.tipo === 'INT' && /^-?\d+$/.test(String(valor).trim()) ? Number(valor) : valor;
       }
+    }
+    // Grupo repetible: cada fila en la forma del back; el archivo de una celda va en `archivos`
+    // con la clave de la celda (`<loop>::<fila>::<campo>`) y el servicio lo sube con su fila.
+    for (const grupo of (diseno?.grupos || []).filter(esLoop)) {
+      const filas = diseno.efectivas[grupo.clave];
+      if (!Array.isArray(filas)) continue;
+      const campos = Object.fromEntries(grupo.items.filter((item) => item.tipo !== 'texto').map((item) => [item.clave, item]));
+      respuestas[grupo.clave] = filas.map((fila) => {
+        const salida = { _fila: fila._fila };
+        for (const [clave, valor] of Object.entries(fila)) {
+          const campo = campos[clave];
+          if (clave === '_fila' || !campo) continue;
+          if (llevaArchivo(campo)) {
+            if (valor?.uri) archivos[claveDeCelda(grupo.clave, fila._fila, clave)] = valor;
+            if (esCampoFirma(campo) && valor?.firmante) salida[clave] = firmanteDe(valor);
+          } else if (!vacio(valor)) {
+            salida[clave] = campo.tipo === 'INT' && /^-?\d+$/.test(String(valor).trim()) ? Number(valor) : valor;
+          }
+        }
+        return salida;
+      });
     }
     return {
       criticidad,
@@ -335,6 +359,8 @@ export default function DispositivoCompletarScreen({ inspeccionId, onTerminar, o
 
       {diseno ? diseno.grupos.map((grupo) => (
         <GrupoFormulario key={grupo.clave} group={grupo} renderCampo={renderCampo}
+          valores={valores} onFilas={setValores}
+          onQuitarCeldas={(claves) => claves.forEach((clave) => borrarArchivoDelBorrador(valores[clave]))}
           onEnlaceFallido={() => showToast({ type: 'error', message: 'No se pudo abrir el enlace.' })} />
       )) : null}
 

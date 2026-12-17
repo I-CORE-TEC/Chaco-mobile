@@ -3,7 +3,7 @@
 // de acá y clasifica el error con clasificarErrorPlaza (plazasAccionesApi), por status y `code`.
 import { becasRequest } from './becasApi';
 import { BASE, conVerificacion, fechaNacimientoIso } from './emergenciaApi';
-import { esCampoFirma, firmanteDe, llevaArchivo } from './definicionFormulario';
+import { esCampoFirma, esLoop, firmanteDe, llevaArchivo } from './definicionFormulario';
 import { MENSAJE_DNI_INVALIDO, cleanDigits, dniIngresadoValido, normalizeSex, parseDniCode } from '../utils/dni';
 
 export const RUTAS_INGRESO = {
@@ -110,7 +110,7 @@ export const formularioDeIngreso = (respuesta) => formularioDe(respuesta, false)
 
 // `{clave: valor}` como las inspecciones: texto como viene, entero como número, lo vacío no se manda; los
 // campos de archivo o firma nunca viajan.
-export const respuestasDeIngreso = (campos = [], efectivas = {}) => {
+export const respuestasDeIngreso = (campos = [], efectivas = {}, grupos = []) => {
   const respuestas = {};
   for (const campo of campos) {
     if (llevaArchivo(campo) || esCampoFirma(campo)) continue;
@@ -118,6 +118,14 @@ export const respuestasDeIngreso = (campos = [], efectivas = {}) => {
     const vacio = valor === null || valor === undefined || valor === '' || (Array.isArray(valor) && !valor.length);
     if (vacio) continue;
     respuestas[campo.clave] = campo.tipo === 'INT' && /^-?\d+$/.test(String(valor).trim()) ? Number(valor) : valor;
+  }
+  // Grupo repetible (issue 1499 del back): las filas viajan `[{_fila, <campo>: valor}]` con el mismo
+  // criterio por celda.
+  for (const grupo of grupos.filter(esLoop)) {
+    const filas = efectivas[grupo.clave];
+    if (!Array.isArray(filas)) continue;
+    const campos = grupo.items.filter((item) => item.tipo !== 'texto');
+    respuestas[grupo.clave] = filas.map((fila) => ({ _fila: fila._fila, ...respuestasDeIngreso(campos, fila) }));
   }
   return respuestas;
 };
@@ -138,13 +146,20 @@ export const firmaADataUrl = async (item, leerBase64) => {
 
 // Como `respuestasDeIngreso`, y el campo FIRMA viaja `{firma: <data URL PNG>, firmante: {nombre, dni}}` (solo si
 // hay trazo); los ARCHIVO nunca viajan.
-export const respuestasDeEgreso = (campos = [], efectivas = {}) => {
-  const respuestas = respuestasDeIngreso(campos, efectivas);
-  for (const campo of campos) {
-    if (!esCampoFirma(campo)) continue;
-    const valor = efectivas[campo.clave];
-    const imagen = valor?.dataUri || (String(valor?.uri || '').startsWith('data:') ? valor.uri : '');
-    if (imagen) respuestas[campo.clave] = { firma: imagen, firmante: firmanteDe(valor) };
+export const respuestasDeEgreso = (campos = [], efectivas = {}, grupos = []) => {
+  const respuestas = respuestasDeIngreso(campos, efectivas, grupos);
+  const conFirma = (destino, lista, valores) => {
+    for (const campo of lista) {
+      if (!esCampoFirma(campo)) continue;
+      const valor = valores[campo.clave];
+      const imagen = valor?.dataUri || (String(valor?.uri || '').startsWith('data:') ? valor.uri : '');
+      if (imagen) destino[campo.clave] = { firma: imagen, firmante: firmanteDe(valor) };
+    }
+  };
+  conFirma(respuestas, campos, efectivas);
+  for (const grupo of grupos.filter(esLoop)) {
+    const campos = grupo.items.filter((item) => item.tipo !== 'texto');
+    (respuestas[grupo.clave] || []).forEach((fila, indice) => conFirma(fila, campos, efectivas[grupo.clave][indice] || {}));
   }
   return respuestas;
 };

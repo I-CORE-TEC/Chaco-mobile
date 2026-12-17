@@ -28,7 +28,7 @@ import GrupoFormulario from '../components/formulario/GrupoFormulario';
 import CameraModal from '../components/CameraModal';
 import CustomButton from '../components/CustomButton';
 import useAssignmentClock from '../hooks/useAssignmentClock';
-import { usaConstructor, gruposDelDiseno, camposDelDiseno, evaluarDiseno, problemasDelDiseno, errorDelCampo, esCampoDniApoderado, vinculoDelCampo, valorDelCampo, esIdentidad, datosDelDiseno, cupoCompleto as calcularCupoCompleto, puedeReabrir, avisoDuplicado, consultaPadronPermitida, sinGpsObservado } from '../services/definicionFormulario';
+import { usaConstructor, gruposDelDiseno, camposDelDiseno, evaluarDiseno, problemasDeLaCarga, esLoop, valoresDesdeRespuestas, claveDeCelda, errorDelCampo, esCampoDniApoderado, vinculoDelCampo, valorDelCampo, esIdentidad, datosDelDiseno, cupoCompleto as calcularCupoCompleto, puedeReabrir, avisoDuplicado, consultaPadronPermitida, sinGpsObservado } from '../services/definicionFormulario';
 import { ahoraCorregido } from '../services/reloj';
 import * as DocumentPicker from '../services/documentPicker';
 import relevamientoService, { validateFormularioAttachment } from '../services/relevamientoService';
@@ -927,6 +927,17 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       const attachment = (payload.adjuntos_formulario || []).find((item) => item.key === (field.clave || `${scope}:${fieldId}`));
       values[field.id] = attachment || (payload.respuestas?.[field.clave] ?? payload.data?.[scope]?.[fieldId] ?? '');
     });
+    // Grupo repetible: las filas vuelven como celdas, y el archivo de cada celda, desde la cola.
+    const definicionCaso = payload.definicion_formulario || detail?.definicion_formulario || {};
+    if (usaConstructor(definicionCaso)) {
+      Object.assign(values, valoresDesdeRespuestas(definicionCaso, payload.respuestas || {}));
+      for (const attachment of payload.adjuntos_formulario || []) {
+        if (!attachment.fila) continue;
+        const loop = gruposDelDiseno(definicionCaso).find(group => esLoop(group)
+          && (values[group.clave] || []).includes(attachment.fila));
+        if (loop) values[claveDeCelda(loop.clave, attachment.fila, attachment.clave)] = attachment;
+      }
+    }
     const recovered = {
       identidad: { ...emptyDniForm, dni_numero: identity.dni || '', dni_sexo: identity.sexo || '',
         apellido: identity.apellido || '', nombres: identity.nombre || identity.nombres || '', fecha_nacimiento: identity.fecha_nacimiento || '' },
@@ -1177,7 +1188,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       return;
     }
     if (await dniYaFueRelevado(dniForm.dni_numero)) return;
-    const missing = usesConstructor ? problemasDelDiseno(design.campos, design.efectivas) : [];
+    const missing = usesConstructor ? problemasDeLaCarga(design) : [];
     if (!usesConstructor && isMinorDate(dniForm.fecha_nacimiento)) {
       if (!String(apoderadoForm.nombre || '').trim()) missing.push('Nombre del apoderado');
       if (!String(apoderadoForm.apellido || '').trim()) missing.push('Apellido del apoderado');
@@ -1297,7 +1308,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     }
     if (usesConstructor) {
       const group = design.grupos.find(item => item.stepId === currentStep);
-      const missing = group ? problemasDelDiseno(group.items.filter(item => item.tipo !== 'texto'), design.efectivas) : [];
+      const missing = group ? problemasDeLaCarga(design, [group]) : [];
       if (missing.length) { Alert.alert('Revisá los datos', 'Corregí antes de continuar: ' + missing.join(', ')); return; }
     }
     if (!usesConstructor && currentStep === 2) {
@@ -1957,6 +1968,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       const group = design.grupos.find(item => item.stepId === currentStep);
       if (group) return (
         <GrupoFormulario group={group} renderCampo={renderDynamicField}
+          valores={dynamicValues} onFilas={setDynamicValues}
           onEnlaceFallido={() => Alert.alert('Enlace', 'No se pudo abrir el enlace.')} />
       );
       return (
@@ -1965,8 +1977,9 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
           {design.grupos.map(item => (
             <View key={item.clave}>
               <Text style={[styles.formSectionTitle, { color: theme.colors.text, fontFamily: typography.semibold }]}>{item.titulo}</Text>
-              {item.items.filter(field => field.tipo !== 'texto').map(field => {
-                const value = design.efectivas[field.clave];
+              {(esLoop(item) ? item.celdas : item.items.filter(field => field.tipo !== 'texto')).map(field => {
+                // Las celdas de un grupo repetible se leen de su fila («Nombre (Integrante 2)»).
+                const value = esLoop(item) ? design.valoresCeldas[field.clave] : design.efectivas[field.clave];
                 if (String(field.tipo || '').toUpperCase() === 'FIRMA') return <View key={field.clave} style={styles.formGroup}>
                   <Text style={[styles.k, { color: theme.colors.text, fontFamily: typography.semibold }]}>{field.etiqueta}</Text>
                   {value?.uri || value?.dataUri || value?.firmante ? <ResumenFirma value={value} /> : (

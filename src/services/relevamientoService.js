@@ -754,7 +754,51 @@ const persistFormularioAttachments = async (payload = {}) => {
     if (respuestas && field.clave) respuestas[field.clave] = placeholder;
   }
 
+  // Grupo repetible (issue 1499 del back): el archivo o la firma de cada celda sube con la
+  // clave del campo y la `fila` (su `_fila`), y en la fila queda el marcador, igual que arriba.
+  for (const [loop, filas] of Object.entries(respuestas || {})) {
+    if (!Array.isArray(filas)) continue;
+    const nuevas = [];
+    for (const fila of filas) {
+      if (!fila || typeof fila !== 'object' || Array.isArray(fila) || !fila._fila) { nuevas.push(fila); continue; }
+      const copia = { ...fila };
+      for (const [clave, value] of Object.entries(fila)) {
+        if (clave === '_fila' || !value || typeof value !== 'object') continue;
+        const key = `${clave}#${fila._fila}`;
+        if (!value.uri) {
+          // Ya encolado (un reintento vuelve a pasar por acá): se conserva el que estaba.
+          const stored = (payload.adjuntos_formulario || []).find(item => item.key === key);
+          if (stored) attachments.push(stored);
+          continue;
+        }
+        const firmante = value.firmante ? firmanteDe(value) : null;
+        const fileName = value.fileName || value.nombre || value.uri.split('/').pop() || `adjunto_${clave}`;
+        await validateFormularioAttachment({ ...value, fileName });
+        const persisted = await persistLocalFileIfNeeded({
+          uri: value.uri, fileName, mimeType: value.mimeType || inferMimeType(fileName), size: value.size || null,
+        });
+        attachments.push({
+          key, clave, fila: String(fila._fila), scope: 'propios', field_id: clave,
+          uri: persisted.uri, fileName: sanitizeFileName(fileName), mimeType: persisted.mimeType, size: persisted.size,
+          label: etiquetaDeLaCelda(payload.definicion_formulario, loop, clave, filas.indexOf(fila) + 1) || fileName,
+          ...(firmante ? { firmante } : {}),
+        });
+        copia[clave] = firmante ? { nombre: firmante.nombre, dni: firmante.dni }
+          : { archivo_adjunto: true, nombre: sanitizeFileName(fileName) };
+      }
+      nuevas.push(copia);
+    }
+    respuestas[loop] = nuevas;
+  }
+
   return { ...payload, ...(respuestas ? { respuestas } : {}), data, adjuntos_formulario: attachments };
+};
+
+// «Foto del DNI (Integrante 2)»: para el mensaje de un archivo de una celda que no subió.
+const etiquetaDeLaCelda = (definicion, loop, clave, numero) => {
+  const grupo = (definicion?.items || []).find(item => item?.clave === loop);
+  const campo = (grupo?.items || []).find(item => item?.clave === clave);
+  return campo ? `${campo.texto || clave} (${grupo?.repetible?.etiqueta_fila || 'Fila'} ${numero})` : '';
 };
 
 const calculateBackoffMs = (retryCount = 0) => {
@@ -1112,7 +1156,9 @@ const syncRemoteBecasFormulario = async (operation) => {
         fileUri: attachment.uri,
         fileName: attachment.fileName,
         mimeType: attachment.mimeType,
-        fields: attachment.clave ? { clave: attachment.clave } : { [relationField]: attachment.field_id },
+        fields: attachment.clave
+          ? { clave: attachment.clave, ...(attachment.fila ? { fila: attachment.fila } : {}) }
+          : { [relationField]: attachment.field_id },
       });
       uploadedKeys.add(attachment.key);
     } catch (error) {
