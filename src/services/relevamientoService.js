@@ -8,6 +8,7 @@ import { openSqliteSerialized, serializeSqliteAccess } from './sqliteAccess';
 import { persistWebAttachment, readWebBlob } from './webAttachments';
 import { usaConstructor, camposDelDiseno, cupoDisponibleConfiable, esCampoFirma, firmanteDe, llevaArchivo } from './definicionFormulario';
 import { Platform } from 'react-native';
+import { conCapacidadCatalogos } from './catalogoGeografico';
 import { becasRequest, becasUploadFile, getBecasToken, getStoredBecasUser } from './becasApi';
 import { ahoraCorregido } from './reloj';
 import { isDateTimeActive } from '../utils/dates';
@@ -1016,7 +1017,7 @@ const warmRemoteDetailCache = async (records = []) => {
     }
 
     try {
-      const payload = await becasRequest(`/api/becas/relevamientos/${record.id}/`);
+      const payload = await becasRequest(conCapacidadCatalogos(`/api/becas/relevamientos/${record.id}/`));
       await upsertCachedRemoteRecord({
         ...mapDjangoRelevamientoDetail(payload),
         cache_detail_ready: true,
@@ -2454,7 +2455,7 @@ const relevamientoService = {
     }
 
     try {
-      const payload = await becasRequest(`/api/becas/relevamientos/${id}/`);
+      const payload = await becasRequest(conCapacidadCatalogos(`/api/becas/relevamientos/${id}/`));
       const detail = {
         ...mapDjangoRelevamientoDetail(payload),
         cache_detail_ready: true,

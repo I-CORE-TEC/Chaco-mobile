@@ -6,6 +6,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { fontSizes, radii } from '../../theme';
 import { DNI_MAXLENGTH_TECLEADO, errorDelCampo, esCampoEmail, esCampoDniApoderado } from '../../services/definicionFormulario';
 import CampoFirma from './CampoFirma';
+import CampoCatalogo from './CampoCatalogo';
+import { opcionesDelCatalogo } from '../../services/catalogoGeografico';
 
 export const parseOpciones = (options) => {
   if (Array.isArray(options)) return options;
@@ -32,6 +34,8 @@ export default function CampoFormulario({
   onQuitarArchivo,
   onVerArchivo,
   onFirmar,
+  catalogos = null,
+  provincia = '',
 }) {
   const { theme, typography } = useTheme();
   const options = parseOpciones(field.opciones).filter(option => !busqueda
@@ -43,6 +47,13 @@ export default function CampoFormulario({
         <Text style={[styles.identityReadOnlyText, { color: theme.colors.text, fontFamily: typography.bold }]}>{String(value || '-')}</Text>
       </View>
     </View>
+  );
+  // Provincia y Localidad del catálogo (Cambio 418): sin catálogo guardado cae al texto de siempre.
+  const delCatalogo = opcionesDelCatalogo(field, catalogos, provincia);
+  if (delCatalogo) return (
+    <CampoCatalogo field={field} value={value} onChange={onChange} opciones={delCatalogo}
+      aviso={field.fuente_opciones === 'localidad' && !String(provincia ?? '').trim() ? 'Elegí primero la provincia.'
+        : field.fuente_opciones === 'localidad' && delCatalogo.length === 0 ? 'No hay localidades en el catálogo para esa provincia.' : ''} />
   );
   const searchInput = field.presentacion === 'BUSCADOR' ? (
     <TextInput value={busqueda} onChangeText={onBuscar}
@@ -57,7 +68,8 @@ export default function CampoFormulario({
   const fieldError = String(value ?? '').trim() ? errorDelCampo(field, value) : '';
   const isObservationField = /observaci[oó]n|observaciones/i.test(String(field.etiqueta || field.texto || ''));
 
-  if (['SELECTOR', 'SELECT', 'CHOICE'].includes(tipo)) {
+  // Con fuente pero sin catálogo no hay opciones que mostrar: se pide como texto, como antes.
+  if (['SELECTOR', 'SELECT', 'CHOICE'].includes(tipo) && !field.fuente_opciones) {
     return (
       <View style={styles.formGroup}>
         <Text style={[styles.inputLabel, { color: theme.colors.text, fontFamily: typography.semibold }]}>

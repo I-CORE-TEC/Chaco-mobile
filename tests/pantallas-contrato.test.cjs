@@ -102,6 +102,7 @@ async function mountDetail(options = {}) {
     react: React, 'react-native': native,
     '../components/FormInput': {__esModule: true, default: native.TextInput, FormInputContainer: native.View},
     '../services/definicionFormulario': runtime.definition,
+    '../services/catalogoGeografico': runtime.load('./catalogoGeografico'),
     '../services/identityLookup': {...runtime.identity, consultarIdentidad: async () => {
       calls.consultar += 1;
       return {origen: 'padron', success: true, data: {dni: '30123456', sexo: 'F', nombre: 'Ana', apellido: 'Prueba', fecha_nacimiento: '1991-03-14'}};

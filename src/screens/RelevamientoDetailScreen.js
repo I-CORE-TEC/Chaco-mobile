@@ -28,6 +28,7 @@ import GrupoFormulario from '../components/formulario/GrupoFormulario';
 import CameraModal from '../components/CameraModal';
 import CustomButton from '../components/CustomButton';
 import useAssignmentClock from '../hooks/useAssignmentClock';
+import { catalogosDe, dependientesDe, sinCatalogos } from '../services/catalogoGeografico';
 import { usaConstructor, gruposDelDiseno, camposDelDiseno, evaluarDiseno, problemasDeLaCarga, esLoop, valoresDesdeRespuestas, claveDeCelda, errorDelCampo, esCampoDniApoderado, vinculoDelCampo, valorDelCampo, esIdentidad, datosDelDiseno, cupoCompleto as calcularCupoCompleto, puedeReabrir, avisoDuplicado, consultaPadronPermitida, sinGpsObservado } from '../services/definicionFormulario';
 import { ahoraCorregido } from '../services/reloj';
 import * as DocumentPicker from '../services/documentPicker';
@@ -239,6 +240,8 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
   const definicionPreguntas = editingOperation?.payload?.definicion_formulario
     || (formMode ? capturedDefinitionRef.current : null) || detail?.definicion_formulario || {};
   const usesConstructor = usaConstructor(definicionPreguntas);
+  // El catálogo viaja con la definición del relevamiento; el caso encolado no lo lleva.
+  const catalogos = catalogosDe(definicionPreguntas, detail?.definicion_formulario);
   const designState = { identidad: dniForm, contacto: contactForm, apoderado: apoderadoForm, valores: dynamicValues };
   const design = usesConstructor ? evaluarDiseno(definicionPreguntas, designState, capturedAtRef.current) : null;
   const formularioFields = usesConstructor ? camposDelDiseno(definicionPreguntas)
@@ -1233,7 +1236,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       const payload = {
         relevamiento_id: detail.id,
         version_capturada: capturedDefinitionRef.current?.version ?? detail?.definicion_formulario?.version ?? null,
-        definicion_formulario: capturedDefinitionRef.current || detail?.definicion_formulario,
+        definicion_formulario: sinCatalogos(capturedDefinitionRef.current || detail?.definicion_formulario),
         celular: contactForm.celular.trim(),
         email_contacto: contactForm.email_contacto.trim(),
         apoderado_nombre: isMinorDate(dniForm.fecha_nacimiento) ? apoderadoForm.nombre.trim() : '',
@@ -1553,19 +1556,31 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     const value = usesConstructor ? valorDelCampo(field, designState) : dynamicValues[field.id] ?? '';
     const readOnly = usesConstructor && esIdentidad(field)
       && (field.vinculo === 'dni' || isValidatedIdentity(identificationOrigin));
-    const setValue = (nextValue) => {
-      const bound = usesConstructor ? vinculoDelCampo(field) : null;
+    const escribir = (campo, nextValue) => {
+      const bound = usesConstructor ? vinculoDelCampo(campo) : null;
       if (bound?.form === 'identidad') setDniForm(prev => ({ ...prev, [bound.key]: nextValue }));
       else if (bound?.form === 'contacto') setContactForm(prev => ({ ...prev, [bound.key]: nextValue }));
-      else if (bound?.form === 'apoderado') setApoderadoForm(prev => ({ ...prev, [bound.key]: esCampoDniApoderado(field) ? tecleadoDniSinBorrar(nextValue) : nextValue }));
-      else setDynamicValues(prev => ({ ...prev, [field.id]: nextValue }));
+      else if (bound?.form === 'apoderado') setApoderadoForm(prev => ({ ...prev, [bound.key]: esCampoDniApoderado(campo) ? tecleadoDniSinBorrar(nextValue) : nextValue }));
+      else setDynamicValues(prev => ({ ...prev, [campo.id]: nextValue }));
     };
+    const setValue = (nextValue) => {
+      escribir(field, nextValue);
+      // Cambiar la provincia vacía las localidades que dependen de ella (Cambio 418).
+      if (field.fuente_opciones === 'provincia' && nextValue !== value) {
+        dependientesDe(formularioFields, field.clave).forEach(campo => escribir(campo, ''));
+      }
+    };
+    const campoProvincia = field.fuente_opciones === 'localidad' && field.depende_de
+      ? formularioFields.find(campo => campo.clave === field.depende_de) : null;
+    const provincia = campoProvincia ? valorDelCampo(campoProvincia, designState) : '';
     return (
       <CampoFormulario
         key={field.id}
         field={field}
         value={value}
         onChange={setValue}
+        catalogos={catalogos}
+        provincia={provincia}
         readOnly={readOnly}
         busqueda={optionSearch[field.id] || ''}
         onBuscar={text => setOptionSearch(prev => ({ ...prev, [field.id]: text }))}
