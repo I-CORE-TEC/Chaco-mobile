@@ -153,7 +153,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'chaco-pwa-browser-'));
           status=201;body={caso:{id:191,numero:'2026-000191',estado:'NUEVO',prioridad:'MEDIA',total_declarado:2}};
         }
         else if(url.endsWith('/relevamientos/')) body=[campaign];
-        else if(url.endsWith('/relevamientos/1/')) body=campaign;
+        else if(url.split('?')[0].endsWith('/relevamientos/1/')) body=campaign;
         await route.fulfill({status,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'http://localhost:4174','Access-Control-Allow-Credentials':'true','Access-Control-Allow-Headers':'authorization,content-type','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS',...extra},body:JSON.stringify(body)});
       });
       return ctx;
