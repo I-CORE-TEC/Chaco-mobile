@@ -14,7 +14,7 @@ const group = (clave, titulo, items, extra = {}) => ({tipo: 'grupo', clave, titu
 
 async function mount(items, options = {}) {
   const runtime = await setup();
-  let definition = {items, version: 3, acepta_respuestas: true};
+  let definition = {items, version: 3, acepta_respuestas: true, ...(options.catalogos ? {catalogos: options.catalogos} : {})};
   let submitted;
   const alerts = [];
   const detail = () => ({id: 1, estado: 'EN_CURSO', source: 'asignado', backend: 'django_becas',
@@ -28,12 +28,15 @@ async function mount(items, options = {}) {
   };
   const native = Object.fromEntries(['View','Text','ScrollView','TouchableOpacity','ActivityIndicator','Image','Pressable',
     'Modal','TextInput','KeyboardAvoidingView','FlatList'].map(name => [name, name]));
+  // FlatList renderiza sus filas (el host de string no llama a renderItem).
+  native.FlatList = ({data, renderItem}) => React.createElement('FlatList', {data}, (data || []).map((item, index) => React.createElement(React.Fragment, {key: index}, renderItem({item, index}))));
   Object.assign(native, {Platform: {OS: 'web'}, StyleSheet: {create: value => value, absoluteFillObject: {}}, Alert: {alert() {}}});
   const theme = {colors: new Proxy({}, {get: () => '#5059BC'})};
   const mocks = {
     react: React, 'react-native': native,
     '../components/FormInput': {__esModule:true, default:native.TextInput, FormInputContainer:native.View},
     '../services/definicionFormulario': runtime.definition,
+    '../services/catalogoGeografico': runtime.load('./catalogoGeografico'),
     '../services/identityLookup': {...runtime.identity, consultarIdentidad: async () => {if (options.identityError) throw options.identityError; return {origen: 'padron', success: true,
       data: {dni: '30123456', sexo: 'F', nombre: 'Ana', apellido: 'Prueba', fecha_nacimiento: '1991-03-14'}};}},
     '../services/relevamientoService': {__esModule: true, default: service, validateFormularioAttachment: async () => {}},
@@ -387,5 +390,64 @@ test('FIRMA se dibuja como recuadro de firma, se exige y viaja con la imagen y e
     assert.equal(payload.respuestas['pg-5'].fileName, 'firma-pg-5.png');
     assert.deepEqual({...payload.respuestas['pg-5'].firmante}, {nombre: 'Ana Pérez', dni: '30123456'});
     assert.equal(payload.data.globales['5'].uri, png.uri);
+  } finally {await ui.close();}
+});
+
+// Provincia y Localidad del catálogo (issue 1467 del back, Cambio 418).
+const CATALOGOS = {provincias: ['Chaco', 'Corrientes'],
+  localidades: {Chaco: ['Barranqueras', 'Resistencia', 'Machagai'], Corrientes: ['Goya', 'Paso de los Libres']}};
+const camposGeo = () => [group('g-geo', 'Domicilio', [
+  field('pg-10', 'Provincia', {tipo: 'SELECTOR', fuente_opciones: 'provincia'}),
+  field('pg-11', 'Localidad', {tipo: 'SELECTOR', fuente_opciones: 'localidad', depende_de: 'pg-10'})])];
+
+async function abrirGeo(ui) {
+  await ui.press('AGREGAR PERSONA'); await ui.identify();
+}
+const boton = (ui, etiqueta) => ui.tree.root.findAllByType('Pressable').find(node => node.props.accessibilityLabel === etiqueta);
+const elegir = async (ui, campo, opcion) => {
+  const abrir = ui.tree.root.findAllByType('Pressable').find(node => String(node.props.accessibilityLabel || '').startsWith(campo + ':'));
+  assert.ok(abrir, 'Missing selector ' + campo);
+  await renderer.act(async () => {abrir.props.onPress();});
+  await renderer.act(async () => {boton(ui, opcion).props.onPress();});
+};
+
+test('Provincia y Localidad son desplegables del catálogo, la localidad se filtra por la provincia y se vacía al cambiarla', async () => {
+  const ui = await mount(camposGeo(), {catalogos: CATALOGOS});
+  try {
+    await abrirGeo(ui);
+    assert.ok(boton(ui, 'Provincia: sin elegir'));
+    assert.ok(boton(ui, 'Localidad: sin elegir').props.accessibilityState.disabled, 'sin provincia no hay localidades');
+    await elegir(ui, 'Provincia', 'Chaco');
+    await renderer.act(async () => {boton(ui, 'Localidad: sin elegir').props.onPress();});
+    const buscador = ui.tree.root.findAllByType('TextInput').find(node => node.props.accessibilityLabel === 'Buscar Localidad');
+    await renderer.act(async () => {buscador.props.onChangeText('barran');});
+    assert.ok(boton(ui, 'Barranqueras'));
+    assert.equal(boton(ui, 'Goya'), undefined);
+    assert.equal(boton(ui, 'Resistencia'), undefined, 'la búsqueda filtra la lista');
+    await renderer.act(async () => {boton(ui, 'Barranqueras').props.onPress();});
+    assert.ok(boton(ui, 'Localidad: Barranqueras'));
+    await elegir(ui, 'Provincia', 'Corrientes');
+    assert.ok(boton(ui, 'Localidad: sin elegir'), 'al cambiar la provincia la localidad se borra');
+    await renderer.act(async () => {boton(ui, 'Localidad: sin elegir').props.onPress();});
+    assert.ok(boton(ui, 'Goya'));
+    assert.equal(boton(ui, 'Barranqueras'), undefined);
+    await renderer.act(async () => {boton(ui, 'Goya').props.onPress();});
+    await ui.press('SIGUIENTE'); await ui.press('CONFIRMAR CASO');
+    assert.equal(ui.submitted().respuestas['pg-10'], 'Corrientes');
+    assert.equal(ui.submitted().respuestas['pg-11'], 'Goya');
+    assert.equal(Object.hasOwn(ui.submitted().definicion_formulario, 'catalogos'), false, 'el catálogo no viaja en cada caso encolado');
+  } finally {await ui.close();}
+});
+
+test('sin catálogo guardado Provincia y Localidad siguen como texto libre', async () => {
+  const ui = await mount(camposGeo());
+  try {
+    await abrirGeo(ui);
+    assert.equal(boton(ui, 'Provincia: sin elegir'), undefined);
+    const entrada = ui.tree.root.findAllByType('TextInput').find(node => node.props.accessibilityLabel === 'Provincia');
+    assert.ok(entrada, 'campo de texto');
+    await renderer.act(async () => {entrada.props.onChangeText('Chaco');});
+    await ui.press('SIGUIENTE'); await ui.press('CONFIRMAR CASO');
+    assert.equal(ui.submitted().respuestas['pg-10'], 'Chaco');
   } finally {await ui.close();}
 });

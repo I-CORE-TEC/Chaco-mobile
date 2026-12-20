@@ -331,6 +331,7 @@ async function mountCompletar(detalle, options = {}) {
     '../components/FormInput': {__esModule: true, default: native.TextInput, FormInputContainer: native.View},
     '../components/FechaInput': {__esModule: true, default: 'FechaInput'},
     '../services/definicionFormulario': runtime.definition,
+    '../services/catalogoGeografico': runtime.load('./catalogoGeografico'),
     '../services/imagePicker': {}, '../services/documentPicker': {},
     'expo-web-browser': {openBrowserAsync: async () => {}},
     'react-native-svg': {__esModule: true, default: 'Svg', Path: 'Path', Rect: 'Rect'},
