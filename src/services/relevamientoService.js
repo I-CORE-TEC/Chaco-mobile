@@ -8,7 +8,9 @@ import { openSqliteSerialized, serializeSqliteAccess } from './sqliteAccess';
 import { persistWebAttachment, readWebBlob } from './webAttachments';
 import { usaConstructor, camposDelDiseno, cupoDisponibleConfiable, esCampoFirma, firmanteDe, llevaArchivo } from './definicionFormulario';
 import { Platform } from 'react-native';
-import { conCapacidadCatalogos } from './catalogoGeografico';
+import {
+  catalogosDe, completarCatalogos, conCapacidadCatalogos, separarCatalogos, usaCatalogosCompartidos,
+} from './catalogoGeografico';
 import { becasRequest, becasUploadFile, getBecasToken, getStoredBecasUser } from './becasApi';
 import { ahoraCorregido } from './reloj';
 import { isDateTimeActive } from '../utils/dates';
@@ -21,6 +23,7 @@ const SQLITE_DB_NAME = 'relevamientos_offline.db';
 const SQLITE_LOCAL_TABLE = 'local_relevamientos';
 const SQLITE_OUTBOX_TABLE = 'outbox_relevamientos';
 const SQLITE_META_TABLE = 'sync_metadata';
+const CATALOGO_META_KEY = 'catalogo_geografico';
 const SQLITE_MIGRATION_FLAG_KEY = 'field_relevamientos_sqlite_migrated_v1';
 const ATTACHMENTS_DIR = `${FileSystem.documentDirectory}attachments`;
 const MAX_RETRY_COUNT = 8;
@@ -858,7 +861,21 @@ const readCachedRemoteRecord = async (id, backend = 'django_becas') => {
   if (!row) return null;
   const record = mapLocalRow(row);
   const ownerId = await getCurrentOwnerId();
-  return belongsToOwner(record, ownerId) ? record : null;
+  if (!belongsToOwner(record, ownerId)) return null;
+  if (usaCatalogosCompartidos(record.payload?.definicion_formulario)) {
+    record.payload.definicion_formulario = completarCatalogos(
+      record.payload.definicion_formulario, safeParse(await getMetaValue(db, CATALOGO_META_KEY), null)
+    );
+  }
+  return record;
+};
+
+// El catálogo recién bajado reemplaza al guardado; vale para todos los relevamientos del teléfono.
+const guardarCatalogoDescargado = async (detail) => {
+  const catalogos = catalogosDe(detail?.definicion_formulario);
+  if (!catalogos) return;
+  await ensureSqliteReady();
+  await setMetaValue(await getSqliteDb(), CATALOGO_META_KEY, JSON.stringify(catalogos));
 };
 
 const upsertCachedRemoteRecord = async (record = {}) => {
@@ -877,6 +894,11 @@ const upsertCachedRemoteRecord = async (record = {}) => {
     cached_at: nowIso(),
   };
   const createdAt = record.created_at || record.fecha_asignada || nowIso();
+  const { definicion, catalogos } = separarCatalogos(record.definicion_formulario);
+  // Solo si no hay ninguno: una copia vieja que se vuelve a guardar no pisa al último descargado.
+  if (catalogos && !(await getMetaValue(db, CATALOGO_META_KEY))) {
+    await setMetaValue(db, CATALOGO_META_KEY, JSON.stringify(catalogos));
+  }
 
   await db.runAsync(
     `INSERT INTO ${SQLITE_LOCAL_TABLE}
@@ -901,7 +923,7 @@ const upsertCachedRemoteRecord = async (record = {}) => {
     record.observaciones || record.descripcion || record.titulo || '',
     record.latitud ?? '',
     record.longitud ?? '',
-    JSON.stringify(payload),
+    JSON.stringify(catalogos ? { ...payload, definicion_formulario: definicion } : payload),
     nowIso()
   );
   return payload;
@@ -1018,10 +1040,12 @@ const warmRemoteDetailCache = async (records = []) => {
 
     try {
       const payload = await becasRequest(conCapacidadCatalogos(`/api/becas/relevamientos/${record.id}/`));
-      await upsertCachedRemoteRecord({
+      const detail = {
         ...mapDjangoRelevamientoDetail(payload),
         cache_detail_ready: true,
-      });
+      };
+      await guardarCatalogoDescargado(detail);
+      await upsertCachedRemoteRecord(detail);
     } catch {
       await upsertCachedRemoteRecord(record);
     }
@@ -2460,6 +2484,7 @@ const relevamientoService = {
         ...mapDjangoRelevamientoDetail(payload),
         cache_detail_ready: true,
       };
+      await guardarCatalogoDescargado(detail);
       await upsertCachedRemoteRecord(detail);
       return { success: true, detail };
     } catch (djangoError) {

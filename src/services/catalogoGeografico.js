@@ -70,3 +70,22 @@ export const fueraDelCatalogo = (valor, opciones) => {
 // Al cambiar la provincia, las localidades que dependen de ella se vacían.
 export const dependientesDe = (campos, clave) => (campos || []).filter(
   (campo) => campo?.fuente_opciones === 'localidad' && campo.depende_de === clave);
+
+// En el teléfono el catálogo se guarda una sola vez, no con cada relevamiento: la definición
+// cacheada lleva esta marca en su lugar y se completa al leerla.
+const MARCA_COMPARTIDO = 'catalogos_compartidos';
+
+export const separarCatalogos = (definicion) => {
+  const catalogos = catalogosDe(definicion);
+  return catalogos
+    ? { definicion: { ...sinCatalogos(definicion), [MARCA_COMPARTIDO]: true }, catalogos }
+    : { definicion, catalogos: null };
+};
+
+export const usaCatalogosCompartidos = (definicion) => !!definicion?.[MARCA_COMPARTIDO];
+
+export const completarCatalogos = (definicion, catalogos) => {
+  if (!usaCatalogosCompartidos(definicion)) return definicion;
+  const { [MARCA_COMPARTIDO]: _marca, ...resto } = definicion;
+  return catalogoValido(catalogos) ? { ...resto, catalogos } : resto;
+};
