@@ -556,6 +556,22 @@ test('Cambio 553: normaliza es_adulto, el edificio (derivación y sector del map
   igual(mapa.sectores.map(s => s.sector.edificio), [{id: 4, nombre: 'Norte'}, null, null]);
 });
 
+test('Cambio 579: normaliza el caso abierto y decide con `puede_ingresar_con_caso`; sin las claves, como antes', async () => {
+  const {l} = await preparar();
+  const sin = l.normalizarBusqueda({resultado: 'SIN_DERIVACION', dni: '30111222', plazas_libres: 0});
+  igual([sin.caso_abierto, sin.puede_ingresar_con_caso], [null, false]);
+  const caso = {id: 184, numero: '2026-C-000184', familia: 'Benítez', personas: 1, estado: 'NUEVO', estado_texto: 'Nuevo', derivada_a: null, derivada_a_otra: false, en_este_dispositivo: false};
+  const con = l.normalizarBusqueda({resultado: 'SIN_DERIVACION', dni: '30111222', plazas_libres: 0, caso_abierto: caso,
+    puede_ingresar_igual: true, puede_ingresar_con_caso: false, puede_avisar_a_la_mesa: true});
+  igual(con.caso_abierto, {...caso, derivada_a: ''});
+  igual(l.accionesSinDerivacion(con), {ingresar: false, avisar: true}, '`puede_ingresar_igual` no alcanza');
+  igual(l.accionesSinDerivacion({...con, puede_ingresar_con_caso: true}), {ingresar: true, avisar: true}, 'las camas ya las miró el back');
+  igual(l.accionesSinDerivacion({...con, derivada_a_otro_edificio: true, puede_ingresar_con_caso: true}), {ingresar: false, avisar: false});
+  assert.equal(l.resumenDelCasoAbierto(con.caso_abierto), 'Caso 2026-C-000184 · Familia Benítez · 1 persona');
+  assert.equal(l.situacionDelCasoAbierto(con.caso_abierto), 'Nuevo');
+  assert.ok(!l.preguntaDelCasoAbierto('ingresar', con.caso_abierto).includes('se cancela'), 'sin derivación no hay nada que cancelar');
+});
+
 test('Cambio 553: el selector del adulto responsable ofrece solo a los adultos, sin la propia persona, con su nombre', async () => {
   const {l} = await preparar();
   const confirmada = (n, nombre, extra = {}) => FILA(n, {estado: 'CONFIRMADA', persona: {id: 100 + n, nombre, dni: `3011122${n}`}, es_adulto: true, ...extra});

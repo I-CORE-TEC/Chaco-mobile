@@ -684,7 +684,7 @@ export default function EmergenciaApp({ onCambiarModulo }) {
             dniInicial={pantalla.dni} autoBuscar={!!pantalla.autoBuscar} esperaHasta={esperaBuscarHasta} onEspera={setEsperaBuscarHasta}
             onDerivacion={verDerivacion} onDerivacionDeLista={verDerivacionDeLista}
             onConflictoDeLista={conflictoDeLista} onDerivacionNoDisponible={derivacionNoDisponible} onIntegrantes={verIntegrantes}
-            onNoEncontrado={llegadaNoEncontrada} onSinModulo={sinModulo} onSinDerivacion={verPuerta} />
+            onNoEncontrado={llegadaNoEncontrada} onSinModulo={sinModulo} onSinDerivacion={verPuerta} onEnviando={setEnviando} />
         ) : null}
         {pestana === 'inicio' && vista === 'llegadas_derivacion' ? (
           <EmergenciaDerivacionScreen key={`derivacion-${pantalla.busqueda?.derivacion?.id}`} busqueda={pantalla.busqueda}

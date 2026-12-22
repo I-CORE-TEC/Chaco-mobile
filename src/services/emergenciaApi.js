@@ -40,6 +40,8 @@ export const RUTAS = {
   cancelarIngreso: (id) => `${BASE}casos/${encodeURIComponent(id)}/cancelar-ingreso/`,
   ingresoDirecto: (id) => `${BASE}dispositivos/${encodeURIComponent(id)}/ingreso-directo/`,
   avisarMesa: (id) => `${BASE}dispositivos/${encodeURIComponent(id)}/avisar-mesa/`,
+  ingresarConCaso: (id) => `${BASE}dispositivos/${encodeURIComponent(id)}/ingresar-con-caso/`,
+  avisarConCaso: (id) => `${BASE}dispositivos/${encodeURIComponent(id)}/avisar-con-caso/`,
 };
 
 // §4: Emergencia no tiene padrones; consulta Base de Personas y, si no la encuentra, los legajos de DATAÑACH.
@@ -340,6 +342,13 @@ export const avisarALaMesa = (dispositivoId, datos = {}, opciones = {}) => {
   const body = cuerpoDeLaPuerta(datos);
   return conVerificacion(() => pedirJson(RUTAS.avisarMesa(dispositivoId), { ...opciones, method: 'POST', body }));
 };
+
+// §13.10.1: sobre el caso que la familia ya tenía abierto, sin Formulario 1. Va el DNI y nunca el id del caso:
+// lo resuelve el servidor.
+export const ingresarConCaso = (dispositivoId, dni, opciones = {}) => conVerificacion(
+  () => pedirJson(RUTAS.ingresarConCaso(dispositivoId), { ...opciones, method: 'POST', body: { dni } }));
+export const avisarConCaso = (dispositivoId, dni, opciones = {}) => conVerificacion(
+  () => pedirJson(RUTAS.avisarConCaso(dispositivoId), { ...opciones, method: 'POST', body: { dni } }));
 
 const es409 = (error) => Number(error?.status) === 409 && !error?.unexpectedHtml;
 
