@@ -2,9 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
 import { getBecasToken, getStoredBecasUser } from './becasApi';
 import {
-  aceptarDerivacion, agregarIntegrante, alojarFamilia, avisarALaMesa, buscarFamilia, cancelarIngreso, cerrarConDiferencia,
+  aceptarDerivacion, agregarIntegrante, alojarFamilia, avisarALaMesa, avisarConCaso, buscarFamilia, cancelarIngreso, cerrarConDiferencia,
   completarFichaIntegrante, confirmarIntegrante, errorObsoleto, esConflictoDeEstado, esUuidEnUso, getDerivacionDetalle, getDerivacionesDispositivo, getIntegrante, getIntegrantes,
-  getPlazas, idDeDerivacion, ingresoDirecto, quitarIntegrante, rechazarDerivacion,
+  getPlazas, idDeDerivacion, ingresarConCaso, ingresoDirecto, quitarIntegrante, rechazarDerivacion,
 } from './emergenciaApi';
 import { esSinModulo } from './sinModulo';
 import { CANTIDADES, datosDelCaso, datosIniciales, erroresDelServidor, validarCaso } from '../utils/emergencia';
@@ -149,6 +149,22 @@ const normalizarDerivacion = (derivacion) => {
   };
 };
 
+// Lo único que la guardia ve de un caso ajeno (RU-9): si está en otra institución, el back no la nombra.
+const normalizarCasoAbierto = (caso) => {
+  if (!caso || typeof caso !== 'object' || caso.id == null) return null;
+  return {
+    id: caso.id,
+    numero: textoPlano(caso.numero),
+    familia: textoPlano(caso.familia).trim(),
+    personas: entero(caso.personas),
+    estado: textoPlano(caso.estado),
+    estado_texto: textoPlano(caso.estado_texto).trim(),
+    derivada_a: textoPlano(caso.derivada_a).trim(),
+    derivada_a_otra: caso.derivada_a_otra === true,
+    en_este_dispositivo: caso.en_este_dispositivo === true,
+  };
+};
+
 // §13.2 → { resultado, dni, plazas_libres, mensaje, derivacion, alojada_aca, alojada_en, alojada_desde }.
 export const normalizarBusqueda = (payload) => {
   const datos = payload && typeof payload === 'object' ? payload : {};
@@ -167,6 +183,10 @@ export const normalizarBusqueda = (payload) => {
     // Cambio 553 (aditivas): la familia ya está derivada a OTRO edificio del dispositivo (con `SIN_DERIVACION`).
     derivada_a_otro_edificio: datos.derivada_a_otro_edificio === true,
     edificio_derivado: normalizarEdificio(datos.edificio_derivado),
+    // Cambio 579 (aditivas): el caso que la familia ya tiene abierto (con `SIN_DERIVACION`); `null` si no hay
+    // o con un back que no lo manda.
+    caso_abierto: normalizarCasoAbierto(datos.caso_abierto),
+    puede_ingresar_con_caso: datos.puede_ingresar_con_caso === true,
   };
 };
 
@@ -195,10 +215,40 @@ export const textoDePersonas = (n) => (n === 1 ? '1 persona' : `${n} personas`);
 // caso duplicado (el back lo rechaza con 400) y «Ingresar igual» también.
 export const accionesSinDerivacion = (busqueda) => {
   if (busqueda?.derivada_a_otro_edificio === true) return { ingresar: false, avisar: false };
+  // Con un caso abierto (Cambio 579) manda `puede_ingresar_con_caso`, que ya mira las camas: `puede_ingresar_igual`
+  // solo dice el alcance y viene en `true` aunque la familia esté ingresada en otra institución.
+  if (busqueda?.caso_abierto) {
+    return { ingresar: busqueda.puede_ingresar_con_caso === true, avisar: busqueda.puede_avisar_a_la_mesa === true };
+  }
   return {
     ingresar: busqueda?.puede_ingresar_igual !== false && (busqueda?.plazas_libres ?? 0) >= 1,
     avisar: busqueda?.puede_avisar_a_la_mesa !== false,
   };
+};
+
+// «Caso 2026-C-000184 · Familia Benítez · 7 personas» y cómo está, para la tarjeta del caso abierto.
+export const resumenDelCasoAbierto = (caso) => [
+  caso?.numero ? `Caso ${caso.numero}` : '', caso?.familia ? `Familia ${caso.familia}` : '',
+  caso?.personas > 0 ? (caso.personas === 1 ? '1 persona' : `${caso.personas} personas`) : '',
+].filter(Boolean).join(' · ');
+export const situacionDelCasoAbierto = (caso) => [
+  caso?.estado_texto, caso?.derivada_a || (caso?.derivada_a_otra ? 'Otra institución' : ''),
+].filter(Boolean).join(' · ');
+
+// Por qué no se ofrece ningún botón con un caso abierto.
+export const TEXTO_CASO_EN_CURSO = 'El caso ya está en curso en otra institución: no se puede ingresar a la familia ni avisar a la mesa desde este dispositivo.';
+export const TEXTO_CASO_SIN_ACCESO = 'Tu usuario no puede ingresar a la familia con este caso desde este dispositivo. Consultá con quien administra tu acceso.';
+export const motivoSinAccionesConCaso = (caso) => (
+  ['INGRESO_EN_CURSO', 'ALOJADO'].includes(caso?.estado) && !caso.en_este_dispositivo ? TEXTO_CASO_EN_CURSO : TEXTO_CASO_SIN_ACCESO);
+
+// Lo que se confirma antes de mandar: lo que el back hace con cada estado (las mismas líneas que la web).
+export const preguntaDelCasoAbierto = (accion, caso) => {
+  const cancela = caso.estado === 'DERIVADO' ? ` La derivación a ${caso.derivada_a || 'otra institución'} se cancela.` : '';
+  if (accion === 'avisar') return `El aviso se suma al caso ${caso.numero}: la mesa ve a la familia esperando en la puerta.${cancela}`;
+  if (caso.estado === 'ALOJADO') {
+    return `Las personas que llegaron se suman al caso ${caso.numero}. El ingreso vuelve a estar en curso para confirmar a las que faltan.`;
+  }
+  return `Se usa el caso ${caso.numero}, con las personas ya cargadas, y se reservan las camas libres que alcancen.${cancela}`;
 };
 
 export const textoDerivadaAOtroEdificio = (busqueda) => (busqueda?.mensaje
@@ -465,6 +515,25 @@ export const buscar = async (sesion, dispositivoId, dni) => {
     return busqueda;
   } catch (error) {
     // El 429 de acá es el tope de búsquedas por DNI (§13.2): se dice con ese texto.
+    if (error.clasificacion?.tipo === 'espera') error.clasificacion.mensaje = TEXTO_ESPERAR;
+    throw error;
+  }
+};
+
+export const TEXTO_CASO_INCIERTO = 'No se pudo confirmar si quedó registrado. Buscá a la familia de nuevo para ver cómo está el caso.';
+// §13.10.1. «Ingresar con este caso» y «Avisar a la mesa» sobre el caso abierto, solo con el DNI. No llevan
+// `uuid_cliente`: si el resultado queda incierto no se reintenta, se busca de nuevo (mientras tanto la mesa pudo
+// derivarla otra vez y un reenvío cancelaría esa derivación). Devuelve { caso, reservadas, faltantes }.
+export const resolverCasoAbierto = async (sesion, dispositivoId, dni, accion) => {
+  const limpio = cleanDigits(dni);
+  const pedido = accion === 'avisar' ? avisarConCaso : ingresarConCaso;
+  try {
+    const payload = await conSesion(sesion, (op) => pedido(dispositivoId, limpio, op), { timeoutMs: LIMITES.accionMs });
+    // Un envío de la puerta de ese DNI que había quedado sin resultado ya no tiene a qué volver.
+    await olvidarPuerta(sesion, dispositivoId, limpio).catch(() => {});
+    return { caso: normalizarCaso(payload?.caso), reservadas: entero(payload?.reservadas), faltantes: entero(payload?.faltantes) };
+  } catch (error) {
+    if (error.clasificacion?.tipo === 'reintentable') error.clasificacion.mensaje = TEXTO_CASO_INCIERTO;
     if (error.clasificacion?.tipo === 'espera') error.clasificacion.mensaje = TEXTO_ESPERAR;
     throw error;
   }

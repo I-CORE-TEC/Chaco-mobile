@@ -4,9 +4,11 @@ import { Ionicons } from '@expo/vector-icons';
 import TextInput from '../components/FormInput';
 import CustomButton from '../components/CustomButton';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
 import {
   TEXTO_REINTENTAR_LECTURA, TEXTO_SIN_RED, abrirSesion, buscar, clasificarErrorLlegada, escucharRed, hayConexion, pasoDeBusqueda,
   accionesSinDerivacion, textoDerivadaAOtroEdificio, PRIORIDADES, cargarDerivaciones, cargarDetalleDerivacion, textoDePersonas, tituloDeFamilia,
+  motivoSinAccionesConCaso, preguntaDelCasoAbierto, resolverCasoAbierto, resumenDelCasoAbierto, situacionDelCasoAbierto,
 } from '../services/emergenciaLlegadas';
 import { DNI_MAXLENGTH_TECLEADO, cleanDigits, tecleadoDniSinBorrar } from '../utils/dni';
 import { formatDate } from '../utils/dates';
@@ -26,6 +28,9 @@ export const AYUDA_DNI = 'El DNI del responsable o de cualquier persona ya confi
 // - SIN_DERIVACION y ALOJADA se muestran acá. Sin derivación, «Ingresar igual» (solo con camas libres) y
 //   «Avisar a la mesa» (§13.10) abren el Formulario 1 de la puerta: `onSinDerivacion(accion, busqueda)`,
 //   con `accion` 'ingresar' o 'avisar'.
+// - Si la familia ya tiene un caso abierto (Cambio 579) se muestra cuál es y las dos acciones se mandan desde acá,
+//   con confirmación y sin Formulario 1 (§13.10.1). Ingresada → `onIntegrantes`; avisada, se queda en el buscador.
+//   `onEnviando(bool)`: hay un envío en curso.
 // - 429: cuenta regresiva con Retry-After; 404 → `onNoEncontrado`; 403 SIN_MODULO → `onSinModulo(mensaje)`.
 // `dniInicial` y `autoBuscar`: la recarga por `estado_actual` (§13.1) vuelve acá con el DNI, y con
 // DERIVADO busca sola. `esperaHasta` (ms) y `onEspera(hasta)`: la cuenta del 429 vive en el padre y
@@ -33,9 +38,10 @@ export const AYUDA_DNI = 'El DNI del responsable o de cualquier persona ya confi
 export default function EmergenciaLlegadaBuscarScreen({
   dispositivo, dniInicial = '', autoBuscar = false, esperaHasta: esperaInicial = 0, onEspera,
   onDerivacion, onIntegrantes, onNoEncontrado, onSinModulo, onSinDerivacion, onDerivacionDeLista,
-  onConflictoDeLista, onDerivacionNoDisponible,
+  onConflictoDeLista, onDerivacionNoDisponible, onEnviando,
 }) {
   const { theme, typography } = useTheme();
+  const { showAlert, showToast } = useToast();
   const [sesion, setSesion] = useState(null);
   const [errorSesion, setErrorSesion] = useState('');
   const [dni, setDni] = useState(cleanDigits(dniInicial));
@@ -51,6 +57,7 @@ export default function EmergenciaLlegadaBuscarScreen({
   const [fallaLista, setFallaLista] = useState(null);
   const [reintentoLista, setReintentoLista] = useState(0);
   const [falloAbrir, setFalloAbrir] = useState(null);
+  const [resolviendo, setResolviendo] = useState(null);
   const montado = useRef(true);
   const buscandoRef = useRef(false);
 
@@ -94,6 +101,13 @@ export default function EmergenciaLlegadaBuscarScreen({
     return () => clearInterval(timer);
   }, [esperando]);
 
+  const empezarEspera = (ms) => {
+    const t = Date.now();
+    setAhora(t);
+    setEsperaHasta(t + ms);
+    onEspera?.(t + ms);
+  };
+
   const ejecutar = async (base, valor) => {
     if (buscandoRef.current || !base) return;
     buscandoRef.current = true;
@@ -135,13 +149,7 @@ export default function EmergenciaLlegadaBuscarScreen({
         if (c.errores?.generales?.length) setFalla({ tipo: 'rechazo', mensaje: c.errores.generales.join('\n') });
         return;
       }
-      if (c.espera) {
-        const t = Date.now();
-        const hasta = t + c.espera;
-        setAhora(t);
-        setEsperaHasta(hasta);
-        onEspera?.(hasta);
-      }
+      if (c.espera) empezarEspera(c.espera);
       setFalla(c);
     } finally {
       buscandoRef.current = false;
@@ -173,6 +181,60 @@ export default function EmergenciaLlegadaBuscarScreen({
       buscandoRef.current = false;
       if (montado.current) setAbriendo(null);
     }
+  };
+
+  // §13.10.1. Salga como salga, el resultado mostrado ya es viejo: se limpia y se vuelve a buscar con el mismo DNI.
+  const mandarConCaso = async (accion, busqueda) => {
+    if (buscandoRef.current || !sesion) return;
+    buscandoRef.current = true;
+    setResolviendo(accion);
+    setFalla(null);
+    onEnviando?.(true);
+    let ingresado = null;
+    try {
+      const r = await resolverCasoAbierto(sesion, dispositivo.id, busqueda.dni, accion);
+      if (!montado.current) return;
+      const numero = r.caso?.numero || busqueda.caso_abierto.numero;
+      if (accion === 'avisar') {
+        showToast({ type: 'success', message: `Aviso sumado al caso ${numero}. Cuando la mesa la derive, buscá a la familia de nuevo.` });
+      } else {
+        const camas = r.reservadas === 1 ? '1 cama reservada' : `${r.reservadas} camas reservadas`;
+        const faltan = r.faltantes > 0 ? `, ${r.faltantes === 1 ? 'falta 1' : `faltan ${r.faltantes}`}` : '';
+        showToast({ type: r.faltantes > 0 ? 'warning' : 'success', message: `Caso ${numero} · ingreso en curso · ${camas}${faltan}.` });
+        ingresado = r.caso || busqueda.caso_abierto;
+      }
+      setResultado(null);
+    } catch (e) {
+      if (!montado.current) return;
+      const c = e?.clasificacion || clasificarErrorLlegada(e);
+      if (c.tipo === 'obsoleto') return;
+      if (c.tipo === 'sin_red') setSinRed(true);
+      else if (c.tipo === 'no_encontrado') onNoEncontrado?.();
+      else if (c.tipo === 'sin_modulo') onSinModulo?.(c.mensaje);
+      else {
+        if (c.espera) empezarEspera(c.espera);
+        if (c.tipo !== 'espera') setResultado(null);
+        setFalla(c);
+      }
+    } finally {
+      buscandoRef.current = false;
+      onEnviando?.(false);
+      if (montado.current) setResolviendo(null);
+    }
+    if (ingresado) onIntegrantes?.(ingresado, busqueda.dni);
+  };
+
+  const tocarAccion = (accion) => {
+    const caso = resultado?.caso_abierto;
+    if (!caso) {
+      onSinDerivacion?.(accion, resultado);
+      return;
+    }
+    const titulo = accion === 'avisar' ? 'Avisar a la mesa' : 'Ingresar con este caso';
+    showAlert(titulo, preguntaDelCasoAbierto(accion, caso), [
+      { text: 'Volver', style: 'cancel' },
+      { text: titulo, onPress: () => mandarConCaso(accion, resultado) },
+    ]);
   };
 
   const tocarBuscar = async () => {
@@ -219,6 +281,7 @@ export default function EmergenciaLlegadaBuscarScreen({
   const paso = resultado ? pasoDeBusqueda(resultado) : null;
   const camas = resultado?.plazas_libres ?? 0;
   const acciones = accionesSinDerivacion(resultado);
+  const casoAbierto = resultado?.caso_abierto || null;
   // Cambio 553: derivada a otro edificio del dispositivo; el mensaje del back nombra el edificio.
   const otroEdificio = resultado?.derivada_a_otro_edificio === true;
 
@@ -281,7 +344,7 @@ export default function EmergenciaLlegadaBuscarScreen({
           <Text key={`dni-${indice}`} accessibilityLiveRegion="polite" style={[styles.error, { color: theme.colors.danger, fontFamily: typography.medium }]}>{mensaje}</Text>
         ))}
         <CustomButton title={tituloBoton} size="L" iconLeft="search-outline" loading={buscando}
-          disabled={!sesion || buscando || abriendo != null || esperando || sinRed} onPress={tocarBuscar} />
+          disabled={!sesion || buscando || resolviendo != null || abriendo != null || esperando || sinRed} onPress={tocarBuscar} />
       </View>
 
       {buscando ? <ActivityIndicator color={theme.colors.primary} accessibilityLabel="Buscando a la familia" /> : null}
@@ -289,20 +352,26 @@ export default function EmergenciaLlegadaBuscarScreen({
 
       {paso === 'sin_derivacion' ? (
         <View style={tarjeta}>
-          <Text accessibilityRole="header" style={[styles.titulo, { color: theme.colors.text, fontFamily: typography.bold }]}>Sin derivación</Text>
+          <Text accessibilityRole="header" style={[styles.titulo, { color: theme.colors.text, fontFamily: typography.bold }]}>{casoAbierto ? 'Ya tiene un caso abierto' : 'Sin derivación'}</Text>
           {otroEdificio
             ? avisoDe('warning', textoDerivadaAOtroEdificio(resultado), 'business-outline')
             : avisoDe('info', resultado.mensaje || 'No hay una derivación para este DNI en tu dispositivo.')}
+          {casoAbierto ? (
+            <>
+              <Text style={[styles.texto, { color: theme.colors.text, fontFamily: typography.semibold }]}>{resumenDelCasoAbierto(casoAbierto)}</Text>
+              {situacionDelCasoAbierto(casoAbierto) ? <Text style={ayuda}>{situacionDelCasoAbierto(casoAbierto)}</Text> : null}
+            </>
+          ) : null}
           {otroEdificio ? null : <Text style={ayuda}>{camas === 1 ? '1 cama libre en este dispositivo' : `${camas || 'Sin'} camas libres en este dispositivo`}</Text>}
           {acciones.ingresar ? (
-            <CustomButton title="Ingresar igual" variant="secondary" iconLeft="enter-outline" disabled={sinRed}
-              onPress={() => onSinDerivacion?.('ingresar', resultado)} />
+            <CustomButton title={casoAbierto ? 'Ingresar con este caso' : 'Ingresar igual'} variant="secondary" iconLeft="enter-outline" loading={resolviendo === 'ingresar'}
+              disabled={sinRed || resolviendo != null || (!!casoAbierto && esperando)} onPress={() => tocarAccion('ingresar')} />
           ) : null}
           {acciones.avisar ? (
-            <CustomButton title="Avisar a la mesa" variant="secondary" iconLeft="megaphone-outline" disabled={sinRed}
-              onPress={() => onSinDerivacion?.('avisar', resultado)} />
+            <CustomButton title="Avisar a la mesa" variant="secondary" iconLeft="megaphone-outline" loading={resolviendo === 'avisar'}
+              disabled={sinRed || resolviendo != null || (!!casoAbierto && esperando)} onPress={() => tocarAccion('avisar')} />
           ) : null}
-          {!acciones.ingresar && !acciones.avisar && !otroEdificio ? <Text style={ayuda}>{TEXTO_SIN_ACCIONES}</Text> : null}
+          {!acciones.ingresar && !acciones.avisar && !otroEdificio ? <Text style={ayuda}>{casoAbierto ? motivoSinAccionesConCaso(casoAbierto) : TEXTO_SIN_ACCIONES}</Text> : null}
         </View>
       ) : null}
 

@@ -272,6 +272,108 @@ test('Buscar: las banderas del back (Cambio 532) deciden «Ingresar igual» y «
   } finally { await ui.close(); }
 });
 
+// ---- La familia ya tiene un caso abierto (Cambio 579 del back; §13.10.1) ----
+
+const CASO_ABIERTO = {id: 184, numero: '2026-C-000184', familia: 'Benítez', personas: 7, estado: 'DERIVADO', estado_texto: 'Derivado',
+  derivada_a: null, derivada_en: null, derivada_a_otra: true, en_este_dispositivo: false};
+const CON_CASO = {...SIN_DERIVACION, mensaje: 'Esta familia ya tiene un caso abierto.', puede_ingresar_igual: true,
+  puede_avisar_a_la_mesa: true, puede_ingresar_con_caso: true, caso_abierto: CASO_ABIERTO};
+const postsDeBuscar = calls => sinLista(calls).filter(c => c.method === 'POST');
+const buscarConCaso = async (post, busqueda = CON_CASO, props = {}) => {
+  const enviando = [];
+  const ui = await montarBuscar((call) => (call.method === 'POST' ? post(call) : response(200, busqueda)), {props: {onEnviando: v => enviando.push(v), ...props}});
+  await ui.escribir('DNI', '30111222');
+  await ui.pressButton('Buscar');
+  return {...ui, enviando};
+};
+
+test('Buscar con un caso abierto: lo muestra e «Ingresar con este caso» confirma, manda solo el DNI y va a los integrantes', async () => {
+  const ui = await buscarConCaso(() => response(200, {caso: {...CASO, estado: 'INGRESO_EN_CURSO'}, reservadas: 3, faltantes: 4, integrantes: [], ya_tenia_caso: true}));
+  try {
+    for (const t of ['Ya tiene un caso abierto', 'Caso 2026-C-000184 · Familia Benítez · 7 personas', 'Derivado · Otra institución']) {
+      assert.ok(ui.labels().includes(t), t);
+    }
+    assert.ok(!ui.button('Ingresar igual'));
+    await ui.pressButton('Ingresar con este caso');
+    assert.equal(postsDeBuscar(ui.calls).length, 0, 'sin confirmar no manda');
+    assert.match(ui.alerts.at(-1)[1], /2026-C-000184.*La derivación a otra institución se cancela\./);
+    await ui.aceptarAlerta('Ingresar con este caso');
+    assert.deepEqual(postsDeBuscar(ui.calls).map(c => [c.url, c.body]), [['/api/emergencia/dispositivos/7/ingresar-con-caso/', {dni: '30111222'}]]);
+    assert.deepEqual(ui.eventos, [['integrantes', {...CASO, estado: 'INGRESO_EN_CURSO'}, '30111222']], 'no pasa por el Formulario 1');
+    assert.equal(ui.toasts.at(-1).message, 'Caso 2026-000184 · ingreso en curso · 3 camas reservadas, faltan 4.');
+    assert.deepEqual(ui.enviando, [true, false], 'mientras se manda no se puede volver');
+  } finally { await ui.close(); }
+});
+
+test('Buscar con un caso abierto: «Avisar a la mesa» manda solo el DNI, lo dice y se queda en el buscador', async () => {
+  const ui = await buscarConCaso(() => response(200, {caso: {...CASO, estado: 'EN_GESTION'}, ya_tenia_caso: true}));
+  try {
+    await ui.pressButton('Avisar a la mesa');
+    await ui.aceptarAlerta('Avisar a la mesa');
+    assert.deepEqual(postsDeBuscar(ui.calls).map(c => [c.url, c.body]), [['/api/emergencia/dispositivos/7/avisar-con-caso/', {dni: '30111222'}]]);
+    assert.match(ui.toasts.at(-1).message, /^Aviso sumado al caso 2026-000184\./);
+    assert.deepEqual(ui.eventos, []);
+    assert.ok(!ui.button('Avisar a la mesa'), 'el resultado mostrado ya es viejo');
+    assert.equal(ui.button('Buscar').props.disabled, false);
+  } finally { await ui.close(); }
+});
+
+test('Buscar con un caso abierto en otra institución: no ofrece nada aunque venga `puede_ingresar_igual` (antes daba siempre 400)', async () => {
+  const ui = await buscarConCaso(() => assert.fail('no manda'), {...CON_CASO, puede_ingresar_con_caso: false, puede_avisar_a_la_mesa: false,
+    caso_abierto: {...CASO_ABIERTO, estado: 'ALOJADO', estado_texto: 'Alojado'}});
+  try {
+    assert.deepEqual(ui.titulos(), ['Buscar']);
+    assert.ok(ui.labels().some(l => l.startsWith('El caso ya está en curso en otra institución')));
+  } finally { await ui.close(); }
+});
+
+test('Buscar con la familia alojada acá: se puede sumar a quienes llegaron aunque no queden camas', async () => {
+  const ui = await buscarConCaso(() => response(200, {caso: CASO, reservadas: 0, faltantes: 1, integrantes: []}), {...CON_CASO, plazas_libres: 0,
+    puede_avisar_a_la_mesa: false, caso_abierto: {...CASO_ABIERTO, estado: 'ALOJADO', estado_texto: 'Alojado', derivada_a: 'Club Sarmiento', derivada_a_otra: false, en_este_dispositivo: true}});
+  try {
+    assert.ok(ui.labels().includes('Alojado · Club Sarmiento'));
+    await ui.pressButton('Ingresar con este caso');
+    assert.match(ui.alerts.at(-1)[1], /^Las personas que llegaron se suman al caso/);
+  } finally { await ui.close(); }
+});
+
+test('Buscar con un caso abierto: un 400 o un 409 muestran el detalle; un corte no se reintenta, pide buscar de nuevo', async () => {
+  const casos = [
+    [() => response(400, {code: 'VALIDACION', detail: 'No hay camas libres.', plazas: ['No hay camas libres.']}), 'No hay camas libres.'],
+    [() => response(409, {detail: 'El caso cambió mientras tanto.', estado_actual: 'CERRADO'}), 'El caso cambió mientras tanto.'],
+    [fallaDeRed, 'No se pudo confirmar si quedó registrado. Buscá a la familia de nuevo para ver cómo está el caso.'],
+  ];
+  for (const [post, mensaje] of casos) {
+    const ui = await buscarConCaso(post);
+    try {
+      await ui.pressButton('Ingresar con este caso');
+      await ui.aceptarAlerta('Ingresar con este caso');
+      assert.ok(ui.labels().includes(mensaje), mensaje + ' — hay: ' + ui.labels());
+      assert.deepEqual(ui.titulos(), ['Buscar'], 'sin el resultado viejo');
+      assert.equal(postsDeBuscar(ui.calls).length, 1);
+      assert.deepEqual([ui.eventos, ui.enviando], [[], [true, false]]);
+    } finally { await ui.close(); }
+  }
+});
+
+test('Buscar con un caso abierto: 404 y 403 salen por su camino; el 429 arranca la cuenta y conserva el resultado', async () => {
+  for (const [estado, cuerpo, evento] of [[404, {detail: 'No encontrado.'}, 'no_encontrado'], [403, {detail: 'Sin módulo', code: 'SIN_MODULO'}, 'sin_modulo']]) {
+    const ui = await buscarConCaso(() => response(estado, cuerpo));
+    try {
+      await ui.pressButton('Avisar a la mesa');
+      await ui.aceptarAlerta('Avisar a la mesa');
+      assert.equal(ui.eventos[0]?.[0], evento);
+    } finally { await ui.close(); }
+  }
+  const ui = await buscarConCaso(() => response(429, {detail: 'x'}, {'Retry-After': '30'}));
+  try {
+    await ui.pressButton('Ingresar con este caso');
+    await ui.aceptarAlerta('Ingresar con este caso');
+    assert.ok(ui.button('Buscar en 30 s'));
+    assert.equal(ui.button('Ingresar con este caso').props.disabled, true);
+  } finally { await ui.close(); }
+});
+
 test('Buscar: ALOJADA muestra el mensaje, si es acá y dónde (solo si viene)', async () => {
   const ui = await montarBuscar(() => response(200, {resultado: 'ALOJADA', dni: '30111222', plazas_libres: 2,
     mensaje: 'Alojada en Club Sarmiento desde el 12/11.', derivacion: null, alojada_aca: true, alojada_en: 'Club Sarmiento',
