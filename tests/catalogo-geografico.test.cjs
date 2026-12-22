@@ -95,6 +95,47 @@ test('una definición guardada sin catálogo sigue funcionando (el campo queda c
   assert.equal(r.load('./catalogoGeografico').catalogosDe(detalle.detail.definicion_formulario), null);
 });
 
+const detalleDe = (id, catalogos) => ({id, nombre: `QA ${id}`, estado: 'EN_CURSO', fecha_asignada: '2020-01-01T00:00:00-03:00',
+  fecha_hasta: '2099-12-31T23:59:59-03:00', definicion_formulario: {...definicionConCatalogo(), catalogos}});
+const guardados = r => r.sql.prepare("SELECT payload_json FROM local_relevamientos WHERE local_id LIKE 'remote_%' ORDER BY local_id").all().map(f => f.payload_json);
+const catalogoGuardado = r => JSON.parse(r.sql.prepare("SELECT value FROM sync_metadata WHERE key = 'catalogo_geografico'").get().value);
+
+test('el catálogo se guarda una sola vez y cada relevamiento lo recupera sin conexión', async () => {
+  const r = await setup();
+  r.setFetch(async url => response(200, detalleDe(Number(/relevamientos\/(\d+)/.exec(String(url))[1]), CATALOGOS)));
+  for (const id of [1, 2, 3]) assert.ok((await r.service.getRelevamientoDetail(id)).success);
+  assert.equal(guardados(r).length, 3);
+  guardados(r).forEach(fila => assert.ok(!fila.includes('Barranqueras'), 'ningún relevamiento lleva su copia'));
+  eq(catalogoGuardado(r), CATALOGOS);
+  r.setOnline(false);
+  for (const id of [1, 2, 3]) {
+    const {detail} = await r.service.getRelevamientoDetail(id);
+    eq(detail.definicion_formulario.catalogos, CATALOGOS);
+    assert.ok(!('catalogos_compartidos' in detail.definicion_formulario), 'la marca no sale de la base');
+  }
+});
+
+test('un catálogo nuevo vale para todos, y una copia vieja que se vuelve a guardar no lo pisa', async () => {
+  const r = await setup();
+  const NUEVO = {...CATALOGOS, provincias: ['Chaco', 'Corrientes', 'Formosa']};
+  // Lo que dejó la 1.5.0: el catálogo adentro del relevamiento.
+  const vieja = {...detalleDe(1, CATALOGOS), backend: 'django_becas', cache_source: 'remote', _owner_user_id: '7', cache_detail_ready: true};
+  r.sql.prepare("UPDATE local_relevamientos SET payload_json = ? WHERE local_id = 'remote_django_becas_1'").run(JSON.stringify(vieja));
+  r.setOnline(false);
+  eq((await r.service.getRelevamientoDetail(1)).detail.definicion_formulario.catalogos, CATALOGOS, 'la copia vieja se sigue leyendo');
+
+  r.setOnline(true);
+  r.setFetch(async url => response(200, /relevamientos\/2\//.test(String(url)) ? detalleDe(2, NUEVO)
+    : /relevamientos\/(\?|$)/.test(String(url)) ? [1, 2].map(id => ({...detalleDe(id, CATALOGOS), definicion_formulario: undefined})) : []));
+  assert.ok((await r.service.getRelevamientoDetail(2)).success);
+  const lista = await r.service.getRelevamientos();
+  assert.ok(lista.success, JSON.stringify(lista));
+  eq(catalogoGuardado(r), NUEVO);
+  guardados(r).forEach(fila => assert.ok(!fila.includes('Barranqueras'), 'la copia vieja se aligera al refrescar la lista'));
+  r.setOnline(false);
+  eq((await r.service.getRelevamientoDetail(1)).detail.definicion_formulario.catalogos, NUEVO);
+});
+
 // CampoCatalogo: accesibilidad y valor previo fuera del catálogo.
 const native = {View: 'View', Text: 'Text', Pressable: 'Pressable', Modal: 'Modal', FlatList: ({data, renderItem}) => React.createElement('FlatList', {data}, (data || []).map((item, index) => React.createElement(React.Fragment, {key: index}, renderItem({item, index})))), StyleSheet: {create: v => v}};
 const theme = {colors: new Proxy({}, {get: () => '#111827'})};
