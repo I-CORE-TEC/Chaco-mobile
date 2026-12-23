@@ -332,7 +332,8 @@ async function mountCompletar(detalle, options = {}) {
     '../components/FechaInput': {__esModule: true, default: 'FechaInput'},
     '../services/definicionFormulario': runtime.definition,
     '../services/catalogoGeografico': runtime.load('./catalogoGeografico'),
-    '../services/imagePicker': {}, '../services/documentPicker': {},
+    '../services/imagePicker': options.imagePicker || {}, '../services/documentPicker': {},
+    '../utils/jpeg': {ERROR_NO_CONVERTIBLE: 'JPEG_NO_CONVERTIBLE', aJpeg: options.aJpeg || (async () => { throw new Error('aJpeg no esperado'); })},
     'expo-web-browser': {openBrowserAsync: async () => {}},
     'react-native-svg': {__esModule: true, default: 'Svg', Path: 'Path', Rect: 'Rect'},
     'expo-file-system/legacy': {documentDirectory: 'file:///test/', cacheDirectory: 'file:///cache/'},
@@ -678,4 +679,68 @@ test('Completar: un grupo repetible agrega y quita filas, exige por fila y manda
     assert.match(fila._fila, /^[0-9a-f-]{36}$/);
     assert.deepEqual({...fila, _fila: 'x'}, {_fila: 'x', 'cp-amb': 'Cocina', 'cp-m2': 12});
   } finally {await ui.close();}
+});
+
+// Fotos HEIC (iPhone): el backoffice no las puede mostrar, así que se convierten al elegirlas.
+const formularioConFoto = () => {
+  const formulario = JSON.parse(JSON.stringify(FORMULARIO_LOOP));
+  formulario.definicion.items[0].items.push({tipo_item: 'campo', clave: 'cp-foto', texto: 'Foto del ambiente', tipo: 'ARCHIVO', opciones: [], canal: 'ambos'});
+  return formulario;
+};
+const galeriaCon = (asset) => ({launchImageLibraryAsync: async () => ({canceled: false, assets: [asset]})});
+const elegirFotoDelAmbiente = async (ui) => {
+  await ui.pressButton('Agregar ambiente');
+  const campo = ui.tree.root.findAll(node => node.props && node.props.onAbrirArchivo && node.props.field && node.props.field.etiqueta
+    && node.props.field.etiqueta.includes('Foto del ambiente'))[0];
+  assert.ok(campo, 'Falta el campo de la foto');
+  await renderer.act(async () => {campo.props.onAbrirArchivo(campo.props.field);});
+  const [, , opciones] = ui.toasts.at(-1);
+  await renderer.act(async () => {await opciones.find(opcion => opcion.text === 'Galería').onPress();});
+};
+const HEIC = {uri: 'blob:x/1', fileName: 'IMG_1.HEIC', mimeType: 'image/heic', size: 900};
+
+test('Completar: una foto HEIC de un ambiente se guarda convertida a JPG', async () => {
+  const pedidas = [];
+  const aJpeg = async (asset) => { pedidas.push(asset.fileName); return {...asset, uri: 'blob:x/2', fileName: 'IMG_1.jpg', name: 'IMG_1.jpg', mimeType: 'image/jpeg', fileSize: 500, size: 500}; };
+  const ui = await mountCompletar(inspeccion(1, 'Escuela A', {formulario: formularioConFoto()}), {imagePicker: galeriaCon(HEIC), aJpeg});
+  try {
+    await elegirFotoDelAmbiente(ui);
+    assert.deepEqual(pedidas, ['IMG_1.HEIC']);
+    assert.equal(ui.calls.copiados.length, 1);
+    assert.equal(ui.calls.copiados[0].fileName, 'IMG_1.jpg');
+    assert.equal(ui.calls.copiados[0].mimeType, 'image/jpeg');
+  } finally {await ui.close();}
+});
+
+test('Completar: si la foto HEIC no se puede convertir, avisa y no la guarda, en un ambiente y en Fotos', async () => {
+  const aJpeg = async () => { throw Object.assign(new Error('x'), {code: 'JPEG_NO_CONVERTIBLE'}); };
+  const ui = await mountCompletar(inspeccion(1, 'Escuela A', {formulario: formularioConFoto()}), {imagePicker: galeriaCon(HEIC), aJpeg});
+  try {
+    await elegirFotoDelAmbiente(ui);
+    assert.match(ui.toasts.at(-1).message, /No se pudo convertir la foto de iPhone/);
+    ui.toasts.length = 0;
+    await ui.pressButton('Galería');
+    assert.match(ui.toasts.at(-1).message, /No se pudo convertir la foto de iPhone/);
+    assert.equal(ui.calls.copiados.length, 0);
+  } finally {await ui.close();}
+});
+
+test('Completar: una foto JPG de un ambiente no pasa por la conversión', async () => {
+  const jpg = {uri: 'blob:x/3', fileName: 'cocina.jpg', mimeType: 'image/jpeg', size: 900};
+  const ui = await mountCompletar(inspeccion(1, 'Escuela A', {formulario: formularioConFoto()}), {imagePicker: galeriaCon(jpg)});
+  try {
+    await elegirFotoDelAmbiente(ui);
+    assert.equal(ui.calls.copiados[0].fileName, 'cocina.jpg');
+  } finally {await ui.close();}
+});
+
+test('esAssetHeic: por tipo o por nombre, en foto y en documento', () => {
+  const {esAssetHeic} = loadPure('src/utils/dispositivos.js');
+  assert.equal(esAssetHeic({fileName: 'IMG_1.HEIC'}), true);
+  assert.equal(esAssetHeic({name: 'a.heif'}), true);
+  assert.equal(esAssetHeic({name: 'a.jpg', mimeType: 'image/heic'}), true);
+  assert.equal(esAssetHeic({uri: 'file:///x/a.heic?1'}), true);
+  assert.equal(esAssetHeic({name: 'plano.pdf', mimeType: 'application/pdf'}), false);
+  assert.equal(esAssetHeic({fileName: 'a.jpg', mimeType: 'image/jpeg'}), false);
+  assert.equal(esAssetHeic(), false);
 });

@@ -16,7 +16,8 @@ import { getInspeccion, enviarResultado, getCargaRechazada } from '../services/d
 import {
   leerBorrador, guardarBorrador, borrarBorrador, copiarParaBorrador, borrarArchivoDelBorrador,
 } from '../services/dispositivosBorrador';
-import { prepararAsset, CRITICIDADES, direccionDe, combinarCargaPrevia, describirEnvio, etiquetasDeCampos, textoEnEspera, mensajeDeCarga } from '../utils/dispositivos';
+import { prepararAsset, esAssetHeic, CRITICIDADES, direccionDe, combinarCargaPrevia, describirEnvio, etiquetasDeCampos, textoEnEspera, mensajeDeCarga } from '../utils/dispositivos';
+import { aJpeg, ERROR_NO_CONVERTIBLE } from '../utils/jpeg';
 import { statusTones } from '../theme/statusBadges';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes, radii } from '../theme';
@@ -153,7 +154,18 @@ export default function DispositivoCompletarScreen({ inspeccionId, onTerminar, o
 
   const avisar = (e, base) => showToast({ type: 'error', message: e?.message || base });
 
-  const prepararItem = async (asset, tipo) => copiarParaBorrador(prepararAsset(asset, { tipo }));
+  // El backoffice no puede mostrar un HEIC: se convierte al elegirlo. Si no se puede (Chrome no lo
+  // sabe leer), se avisa en el momento en vez de guardar una foto que después no se ve.
+  const sinHeic = async (asset) => {
+    if (!esAssetHeic(asset)) return asset;
+    try {
+      return await aJpeg(asset);
+    } catch (e) {
+      if (e?.code !== ERROR_NO_CONVERTIBLE) throw e;
+      throw new Error('No se pudo convertir la foto de iPhone (HEIC). Elegila en JPG o PNG, o sacala con la cámara.');
+    }
+  };
+  const prepararItem = async (asset, tipo) => copiarParaBorrador(prepararAsset(await sinHeic(asset), { tipo }));
 
   // ---- Fotos ----
   const sumarFotos = async (assets = []) => {

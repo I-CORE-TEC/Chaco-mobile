@@ -143,6 +143,13 @@ const extensionDe = (nombre = '') => {
   return punto >= 0 ? limpio.slice(punto + 1).toLowerCase() : '';
 };
 
+// Una foto HEIC/HEIF (el formato de iPhone) que devolvió un selector, por tipo o por nombre.
+export const esAssetHeic = (asset = {}) => {
+  const nombre = asset.fileName || asset.name || asset.file?.name || asset.uri;
+  return [asset.mimeType, asset.file?.type].some((tipo) => /hei[cf]/i.test(String(tipo || '')))
+    || ['heic', 'heif'].includes(extensionDe(nombre || ''));
+};
+
 // Normaliza lo que devuelven los selectores (image-picker usa fileName/fileSize,
 // document-picker name/size) y valida tipo y tamaño. Lanza Error con texto para el agente.
 export const prepararAsset = (asset = {}, { tipo = 'foto' } = {}) => {

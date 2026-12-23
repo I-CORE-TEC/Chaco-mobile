@@ -682,7 +682,9 @@ El detalle del relevamiento muestra «Envíos que requieren atención»:
 - **Descartar envío:** pide confirmación y libera el cierre, conservando la
   captura y los archivos locales.
 
-Los adjuntos admiten JPG, JPEG, PNG, WEBP, HEIC, HEIF y PDF hasta 5 MB. Un rechazo
+Los adjuntos admiten JPG, JPEG, PNG, WEBP, HEIC, HEIF y PDF hasta 5 MB. En el relevamiento
+edilicio de Dispositivos (desde 1.6.1) una foto HEIC/HEIF se convierte a JPG al elegirla; si no se
+puede (Chrome no la sabe leer), se avisa y no se guarda. Un rechazo
 permanente de un archivo deja su motivo y permite intentar los demás. Un adjunto
 repetido de un caso ya resuelto se descarta automáticamente con el motivo del
 servidor. Las pausas, el cupo completo y el 401 conservan sus tratamientos propios.
