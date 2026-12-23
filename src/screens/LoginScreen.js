@@ -1,5 +1,5 @@
 import TextInput, { FormInputContainer } from '../components/FormInput';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -18,19 +18,28 @@ import CustomButton from '../components/CustomButton';
 import PwaInstallGuide from '../components/PwaInstallGuide';
 import AuthVisualBackground from '../components/AuthVisualBackground';
 import { designColors, fontSizes, radii } from '../theme';
+import { keyboardDismissModeFor } from '../utils/teclado';
 import { API_CONFIG } from '../config/apiConfig';
+import { versionActual } from '../services/versionApp';
 
 export default function LoginScreen({ onNavigateToRegister }) {
   const { theme, typography, branding } = useTheme();
-  const { login } = useAuth();
+  const version = versionActual();
+  const { login, avisoSesion, limpiarAvisoSesion } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
+  // La sesión se cerró sola (p. ej. el back sacó el último módulo): se dice por qué.
+  useEffect(() => {
+    if (avisoSesion) setError(avisoSesion);
+  }, [avisoSesion]);
+
   const handleLogin = async () => {
     setError('');
+    if (avisoSesion && limpiarAvisoSesion) limpiarAvisoSesion();
 
     const trimmedUsername = username.trim();
     const trimmedPassword = password.trim();
@@ -73,7 +82,7 @@ export default function LoginScreen({ onNavigateToRegister }) {
           contentContainerStyle={styles.scrollContent}
           bounces={false}
           keyboardShouldPersistTaps="always"
-          keyboardDismissMode="on-drag"
+          keyboardDismissMode={keyboardDismissModeFor()}
         >
             <View style={styles.header}>
               <Image source={branding.assets.logo} style={styles.logo} resizeMode="contain" />
@@ -213,7 +222,7 @@ export default function LoginScreen({ onNavigateToRegister }) {
 
             <View style={styles.footerContainer}>
               <Text style={[styles.footerText, { fontFamily: typography.bold, color: theme.colors.textMuted }]}>
-                ICORE 2026
+                {version ? `ICORE 2026 · v${version}` : 'ICORE 2026'}
               </Text>
             </View>
         </ScrollView>

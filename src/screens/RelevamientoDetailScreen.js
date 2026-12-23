@@ -4,7 +4,7 @@ import { consultarIdentidad, identityKey, identityFailure, isValidatedIdentity, 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Image, Pressable, Alert, Modal, KeyboardAvoidingView, Platform, FlatList } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import NetInfo from '@react-native-community/netinfo';
+import { hayRed } from '../services/conectividad';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import useCameraPermissions from '../hooks/useCameraPermissions';
 import * as MediaLibrary from 'expo-media-library';
@@ -21,18 +21,30 @@ import * as WebBrowser from 'expo-web-browser';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import Banner from '../components/Banner';
+import WebDateInput from '../components/WebDateInput';
+import CampoFormulario from '../components/formulario/CampoFormulario';
+import { ResumenFirma } from '../components/formulario/CampoFirma';
+import GrupoFormulario from '../components/formulario/GrupoFormulario';
 import CameraModal from '../components/CameraModal';
 import CustomButton from '../components/CustomButton';
 import useAssignmentClock from '../hooks/useAssignmentClock';
-import { usaConstructor, gruposDelDiseno, camposDelDiseno, evaluarDiseno, faltantesDelDiseno, vinculoDelCampo, valorDelCampo, esIdentidad, datosDelDiseno } from '../services/definicionFormulario';
+import { catalogosDe, dependientesDe, sinCatalogos } from '../services/catalogoGeografico';
+import { usaConstructor, gruposDelDiseno, camposDelDiseno, evaluarDiseno, problemasDeLaCarga, esLoop, valoresDesdeRespuestas, claveDeCelda, errorDelCampo, esCampoDniApoderado, vinculoDelCampo, valorDelCampo, esIdentidad, datosDelDiseno, cupoCompleto as calcularCupoCompleto, puedeReabrir, avisoDuplicado, consultaPadronPermitida, sinGpsObservado } from '../services/definicionFormulario';
+import { ahoraCorregido } from '../services/reloj';
+import * as DocumentPicker from '../services/documentPicker';
 import relevamientoService, { validateFormularioAttachment } from '../services/relevamientoService';
 import { becasRequest } from '../services/becasApi';
 import { designColors, fontSizes, radii } from '../theme';
 import { formatDate as formatAppDate, isDateTimeActive, formatDateTimeRange, closingSoonLabel } from '../utils/dates';
+import { keyboardDismissModeFor } from '../utils/teclado';
+import { DNI_MAXLENGTH_TECLEADO, MENSAJE_DNI_INVALIDO, cleanDigits, isValidDni, normalizeDateText, normalizeSex, parseDniCode, tecleadoDniSinBorrar } from '../utils/dni';
 
 const formatDate = (isoDate) => {
   return formatAppDate(isoDate, { includeTime: true });
 };
+
+// Fecha del último intento de envío (updated_at se sella al fallar); vacío si la fila no la trae.
+const ultimoIntento = (operation) => (operation?.updated_at ? formatDate(operation.updated_at) : '');
 
 const relevamientoStatusLabel = (status) => relevamientoBadge(status).label;
 
@@ -103,6 +115,9 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
   const [formMode, setFormMode] = useState(false);
   const [startingCase, setStartingCase] = useState(false);
   const [failedOperations, setFailedOperations] = useState([]);
+  const [discardedOperations, setDiscardedOperations] = useState([]);
+  const [discardedOpen, setDiscardedOpen] = useState(false);
+  const [sinEnviarCount, setSinEnviarCount] = useState(0);
   const [editingOperation, setEditingOperation] = useState(null);
   const [queueActionId, setQueueActionId] = useState('');
   const capturedDefinitionRef = useRef(null);
@@ -119,6 +134,20 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     });
     return () => cancelAnimationFrame(frame);
   }, [currentStep, formMode]);
+
+  // Cargas sin enviar (para el cupo) y descartadas restaurables; con un servicio
+  // viejo sin estas funciones quedan en 0 / vacío (comportamiento de antes).
+  const refreshQueueExtras = async (id, isMounted = () => true) => {
+    try {
+      const sinEnviar = typeof relevamientoService.countUnsentFormularios === 'function'
+        ? Number(await relevamientoService.countUnsentFormularios(id)) || 0 : 0;
+      const descartadas = typeof relevamientoService.getDiscardedOperations === 'function'
+        ? await relevamientoService.getDiscardedOperations(id) : [];
+      if (!isMounted()) return;
+      setSinEnviarCount(sinEnviar);
+      setDiscardedOperations(Array.isArray(descartadas) ? descartadas : []);
+    } catch { /* sin datos extra: se muestra como antes */ }
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -162,6 +191,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
           if (!mounted) return;
           setFormularios(formsResult.records || []);
           setFailedOperations(await relevamientoService.getFailedOperations(relevamientoId));
+          await refreshQueueExtras(relevamientoId, () => mounted);
         }
       }
       setLoading(false);
@@ -189,6 +219,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       if (mounted) {
         setFailedOperations(operations);
         setFormularios(cases.records || []);
+        await refreshQueueExtras(detail.id, () => mounted);
       }
     };
     refresh().catch(() => {});
@@ -209,6 +240,8 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
   const definicionPreguntas = editingOperation?.payload?.definicion_formulario
     || (formMode ? capturedDefinitionRef.current : null) || detail?.definicion_formulario || {};
   const usesConstructor = usaConstructor(definicionPreguntas);
+  // El catálogo viaja con la definición del relevamiento; el caso encolado no lo lleva.
+  const catalogos = catalogosDe(definicionPreguntas, detail?.definicion_formulario);
   const designState = { identidad: dniForm, contacto: contactForm, apoderado: apoderadoForm, valores: dynamicValues };
   const design = usesConstructor ? evaluarDiseno(definicionPreguntas, designState, capturedAtRef.current) : null;
   const formularioFields = usesConstructor ? camposDelDiseno(definicionPreguntas)
@@ -264,7 +297,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
 
   const updateDniField = (key, value) => {
     if (renaperLoading) return;
-    const normalizedValue = key === 'dni_numero' ? cleanDigits(value).slice(0, 8) : value;
+    const normalizedValue = key === 'dni_numero' ? tecleadoDniSinBorrar(value) : value;
     const completesQrIdentity = pendingQrIdentity && key === 'dni_sexo';
     setDniForm((prev) => {
       const next = { ...prev, [key]: normalizedValue };
@@ -280,9 +313,6 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       setRenaperError('');
     }
   };
-
-  const cleanDigits = (value = '') => String(value || '').replace(/\D/g, '');
-  const isValidDni = (value = '') => /^\d{7,8}$/.test(cleanDigits(value));
 
   const goToAssignedStep = (step, identity = dniForm) => {
     if (step > 1 && blockedIdentities.current.has(identityKey(identity.dni_numero, identity.dni_sexo))) {
@@ -302,76 +332,6 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     const iso = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/);
     if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
     return text || null;
-  };
-
-  const normalizeToken = (value = '') =>
-    String(value || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '');
-
-  const normalizeSex = (value = '') => {
-    const normalized = String(value || '').trim().toUpperCase();
-    if (['M', 'F', 'X'].includes(normalized)) return normalized;
-    if (normalized === '1') return 'M';
-    if (normalized === '2') return 'F';
-    if (normalized === '0' || normalized === '3') return 'X';
-    if (normalized.startsWith('MASC')) return 'M';
-    if (normalized.startsWith('FEM')) return 'F';
-    return '';
-  };
-
-  const normalizeDateText = (value = '') => {
-    const text = String(value || '').trim();
-    if (!text) return '';
-    // Algunos orígenes representan una fecha vacía como timestamp Unix 0.
-    // En Argentina eso se visualiza como 31/12/1969; no es una fecha cargada.
-    if (/^(0|1969-12-31|1970-01-01)(T.*)?$/.test(text)) return '';
-    const iso = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/);
-    if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
-    const local = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
-    if (local) return `${local[1]}/${local[2]}/${local[3]}`;
-    const shortLocal = text.match(/^(\d{2})[-/](\d{2})[-/](\d{2})$/);
-    if (shortLocal) {
-      const currentYear = new Date().getFullYear();
-      const currentShortYear = currentYear % 100;
-      const shortYear = Number(shortLocal[3]);
-      const fullYear = shortYear <= currentShortYear ? 2000 + shortYear : 1900 + shortYear;
-      return `${shortLocal[1]}/${shortLocal[2]}/${fullYear}`;
-    }
-    const compact = text.match(/^(\d{8})$/);
-    if (compact) {
-      const valueDigits = compact[1];
-      const yearFirst = Number(valueDigits.slice(0, 4));
-      const dayFirst = Number(valueDigits.slice(0, 2));
-      const monthFirst = Number(valueDigits.slice(2, 4));
-      const yearLast = Number(valueDigits.slice(4, 8));
-      if (yearFirst >= 1900 && yearFirst <= 2099) {
-        return `${valueDigits.slice(6, 8)}/${valueDigits.slice(4, 6)}/${valueDigits.slice(0, 4)}`;
-      }
-      if (dayFirst >= 1 && dayFirst <= 31 && monthFirst >= 1 && monthFirst <= 12 && yearLast >= 1900 && yearLast <= 2099) {
-        return `${valueDigits.slice(0, 2)}/${valueDigits.slice(2, 4)}/${valueDigits.slice(4, 8)}`;
-      }
-    }
-    return text;
-  };
-
-  const decodeDniPart = (value = '') => {
-    const text = String(value || '').trim();
-    try {
-      return decodeURIComponent(text.replace(/\+/g, ' ')).trim();
-    } catch {
-      return text;
-    }
-  };
-
-  const normalizeDniDateField = (value = '') => {
-    const text = decodeDniPart(value);
-    if (/^\d{2}[-/]\d{2}[-/]\d{2,4}$/.test(text) || /^\d{4}[-/]\d{2}[-/]\d{2}/.test(text) || /^\d{8}$/.test(text)) {
-      return normalizeDateText(text);
-    }
-    return '';
   };
 
   const normalizeCompareText = (value = '') =>
@@ -421,166 +381,19 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     },
   ]);
 
-  const escapeRegExp = (value = '') => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-  const getParamValue = (text, keys) => {
-    for (const key of keys) {
-      const safeKey = escapeRegExp(key);
-      const match = text.match(new RegExp(`(?:^|[?&;#\\s])${safeKey}=([^&#;\\s]+)`, 'i'));
-      if (match?.[1]) return decodeURIComponent(match[1].replace(/\+/g, ' '));
-      const looseMatch = text.match(new RegExp(`${safeKey}\\s*[:=]\\s*([^|@;\\n\\r]+)`, 'i'));
-      if (looseMatch?.[1]) return decodeURIComponent(looseMatch[1].trim().replace(/\+/g, ' '));
-    }
-    return '';
-  };
-
-  const flattenObject = (source, target = {}) => {
-    Object.entries(source || {}).forEach(([key, value]) => {
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        flattenObject(value, target);
-        return;
-      }
-      target[normalizeToken(key)] = value;
-    });
-    return target;
-  };
-
-  const getObjectValue = (source, keys) => {
-    const flat = flattenObject(source);
-    for (const key of keys) {
-      const value = flat[normalizeToken(key)];
-      if (value !== undefined && value !== null && String(value).trim() !== '') return String(value).trim();
-    }
-    return '';
-  };
-
-  const mapDniFields = (source) => ({
-    dni_numero: cleanDigits(getObjectValue(source, ['dni', 'documento', 'numeroDocumento', 'numero_documento', 'nroDocumento', 'nro_doc', 'documentNumber'])),
-    dni_sexo: normalizeSex(getObjectValue(source, ['sexo', 'gender', 'sex'])),
-    dni_tramite: cleanDigits(getObjectValue(source, ['tramite', 'id_tramite', 'numeroTramite', 'numero_tramite', 'nroTramite', 'numTramite', 'transactionNumber'])),
-    apellido: getObjectValue(source, ['apellido', 'apellidos', 'lastName', 'surname']),
-    nombres: getObjectValue(source, ['nombres', 'nombre', 'firstName', 'givenName']),
-    fecha_nacimiento: normalizeDniDateField(getObjectValue(source, ['fechaNacimiento', 'fecha_nacimiento', 'nacimiento', 'birthDate'])),
-    ejemplar: getObjectValue(source, ['ejemplar', 'copy', 'version']).toUpperCase(),
-    fecha_emision: normalizeDniDateField(getObjectValue(source, ['fechaEmision', 'fecha_emision', 'emision', 'issueDate'])),
-  });
-
-  const stripEmptyValues = (source = {}) => {
-    const result = {};
-    Object.entries(source).forEach(([key, value]) => {
-      if (value !== undefined && value !== null && String(value).trim() !== '') {
-        result[key] = String(value).trim();
-      }
-    });
-    return result;
-  };
-
-  const parseSignedDniPayload = (raw = '') => {
-    const token = String(raw).match(/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)?.[0];
-    if (!token) return null;
-    try {
-      const payload = token.split('.')[1];
-      const padded = `${payload.replace(/-/g, '+').replace(/_/g, '/')}${'='.repeat((4 - (payload.length % 4)) % 4)}`;
-      const binary = globalThis.atob(padded);
-      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-      const decoded = new TextDecoder('utf-8').decode(bytes);
-      const parsed = JSON.parse(decoded);
-      return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const parseDniCode = (rawValue = '', barcodeType = '') => {
-    const raw = String(rawValue || '').trim();
-    if (!raw) return {};
-
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        return stripEmptyValues(mapDniFields(parsed));
-      }
-    } catch {
-      // El QR puede venir como URL o texto plano, seguimos con parsers tolerantes.
-    }
-
-    const signedPayload = parseSignedDniPayload(raw);
-    if (signedPayload) {
-      const signedResult = stripEmptyValues(mapDniFields(signedPayload));
-      const signedHasIdentity = isValidDni(signedResult.dni_numero)
-        && !!String(signedResult.apellido || '').trim()
-        && !!String(signedResult.nombres || '').trim();
-      if (signedHasIdentity) return signedResult;
-    }
-
-    const paramResult = stripEmptyValues({
-      dni_numero: cleanDigits(getParamValue(raw, ['dni', 'documento', 'numeroDocumento', 'numero_documento', 'nroDocumento', 'nro_doc'])),
-      dni_sexo: normalizeSex(getParamValue(raw, ['sexo', 'gender', 'sex'])),
-      dni_tramite: cleanDigits(getParamValue(raw, ['tramite', 'id_tramite', 'numeroTramite', 'numero_tramite', 'nroTramite', 'numTramite', 'transactionNumber'])),
-      apellido: getParamValue(raw, ['apellido', 'apellidos', 'lastName', 'surname']).trim(),
-      nombres: getParamValue(raw, ['nombres', 'nombre', 'firstName', 'givenName']).trim(),
-      fecha_nacimiento: normalizeDniDateField(getParamValue(raw, ['fechaNacimiento', 'fecha_nacimiento', 'nacimiento', 'birthDate'])),
-      ejemplar: getParamValue(raw, ['ejemplar', 'copy', 'version']).trim().toUpperCase(),
-      fecha_emision: normalizeDniDateField(getParamValue(raw, ['fechaEmision', 'fecha_emision', 'emision', 'issueDate'])),
-    });
-    if (Object.values(paramResult).some(Boolean)) return paramResult;
-
-    const separator = raw.includes('@') ? '@' : (raw.includes('|') ? '|' : null);
-    if (separator) {
-      const parts = raw.split(separator).map(decodeDniPart);
-      const compactParts = parts.filter(Boolean);
-      const codeType = String(barcodeType || '').toUpperCase();
-      const hasStandardIdentityLayout = parts.length >= 8
-        && !!normalizeSex(parts[3])
-        && isValidDni(cleanDigits(parts[4]));
-      const looksLikePdf417 = codeType.includes('PDF417') || hasStandardIdentityLayout;
-      const looksLikeQr = codeType.includes('QR') || (parts.length >= 8 && /^\d{7,8}$/.test(cleanDigits(parts[3])));
-
-      if (separator === '@' && (hasStandardIdentityLayout || looksLikePdf417)) {
-        return stripEmptyValues({
-          dni_tramite: cleanDigits(getObjectValue(signedPayload || {}, ['id_tramite', 'tramite'])) || cleanDigits(parts[0]),
-          apellido: parts[1] || '',
-          nombres: parts[2] || '',
-          dni_sexo: normalizeSex(parts[3]),
-          dni_numero: cleanDigits(parts[4]),
-          ejemplar: (parts[5] || '').toUpperCase(),
-          fecha_nacimiento: normalizeDniDateField(parts[6]),
-          fecha_emision: normalizeDniDateField(parts[7]),
-        });
-      }
-
-      if (separator === '@' && looksLikeQr) {
-        return stripEmptyValues({
-          dni_tramite: cleanDigits(parts[0]),
-          apellido: parts[1] || '',
-          nombres: parts[2] || '',
-          dni_numero: cleanDigits(parts[3]),
-          ejemplar: (parts[4] || '').toUpperCase(),
-          fecha_nacimiento: normalizeDniDateField(parts[5]),
-          fecha_emision: normalizeDniDateField(parts[6]),
-        });
-      }
-
-      const dniIndex = compactParts.findIndex((part) => /^\d{7,8}$/.test(cleanDigits(part)));
-      const sexoIndex = compactParts.findIndex((part) => ['M', 'F', 'X', '1', '2', '3'].includes(part.toUpperCase()));
-      const dates = compactParts.filter((part) => /^\d{2}\/\d{2}\/\d{4}$/.test(part) || /^\d{4}-\d{2}-\d{2}$/.test(part) || /^\d{8}$/.test(part));
-      return stripEmptyValues({
-        apellido: compactParts[1] || '',
-        nombres: compactParts[2] || '',
-        dni_sexo: sexoIndex >= 0 ? normalizeSex(compactParts[sexoIndex]) : '',
-        dni_numero: dniIndex >= 0 ? cleanDigits(compactParts[dniIndex]) : '',
-        dni_tramite: cleanDigits(compactParts.find((part) => /^\d{10,12}$/.test(cleanDigits(part))) || ''),
-        fecha_nacimiento: normalizeDniDateField(dates[0]),
-        fecha_emision: normalizeDniDateField(dates[1]),
-      });
-    }
-
-    const dniMatch = raw.match(/\b\d{7,8}\b/);
-    return { dni_numero: dniMatch?.[0] || '' };
-  };
-
   const dniYaFueRelevado = async (dni) => {
-    const duplicado = await relevamientoService.dniYaRelevado(detail?.id, cleanDigits(dni), editingOperation?.local_id);
+    // Contrato nuevo: bloquear (mismo caso vivo) / avisar (RECHAZADO o BAJA, deja seguir).
+    // Con un servicio sin evaluarDniDuplicado se mantiene la regla de antes.
+    let duplicado;
+    if (typeof relevamientoService.evaluarDniDuplicado === 'function') {
+      const evaluacion = await relevamientoService.evaluarDniDuplicado(detail?.id, cleanDigits(dni), editingOperation?.local_id);
+      if (!evaluacion?.bloquear && evaluacion?.avisar) {
+        showToast({ type: 'warning', message: avisoDuplicado(evaluacion.estado) });
+      }
+      duplicado = !!evaluacion?.bloquear;
+    } else {
+      duplicado = await relevamientoService.dniYaRelevado(detail?.id, cleanDigits(dni), editingOperation?.local_id);
+    }
     if (duplicado) {
       Alert.alert('DNI ya relevado', 'Este DNI ya fue relevado en este relevamiento.');
     }
@@ -741,6 +554,13 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
         capturedAt: new Date().toISOString(),
       },
     }));
+  };
+
+  // La firma llega como PNG (data: URI en web, archivo en caché en nativo): se guarda en la
+  // misma carpeta que las fotos del formulario y conserva su nombre firma-<clave>.png.
+  const saveDynamicSignature = async (field, item) => {
+    const persisted = await persistDynamicImage(item, field);
+    setDynamicValues((prev) => ({ ...prev, [field.id]: { ...item, uri: persisted.uri, fileName: item.fileName } }));
   };
 
   const closePhotoCamera = () => {
@@ -986,7 +806,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
   const resetPersonForm = (definition = detail?.definicion_formulario || {}) => {
     setEditingOperation(null);
     capturedDefinitionRef.current = definition;
-    capturedAtRef.current = new Date().toISOString();
+    capturedAtRef.current = ahoraCorregido().toISOString();
     setOptionSearch({});
     setCurrentStep(1);
     setMaxVisitedStep(1);
@@ -1095,6 +915,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     const formsResult = await relevamientoService.getBecasFormularios(detail.id);
     setFormularios(formsResult.records || []);
     setFailedOperations(await relevamientoService.getFailedOperations(detail.id));
+    await refreshQueueExtras(detail.id);
   };
 
   const correctFailedCase = (operation) => {
@@ -1109,12 +930,38 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       const attachment = (payload.adjuntos_formulario || []).find((item) => item.key === (field.clave || `${scope}:${fieldId}`));
       values[field.id] = attachment || (payload.respuestas?.[field.clave] ?? payload.data?.[scope]?.[fieldId] ?? '');
     });
-    setDniForm({ ...emptyDniForm, dni_numero: identity.dni || '', dni_sexo: identity.sexo || '',
-      apellido: identity.apellido || '', nombres: identity.nombre || '', fecha_nacimiento: identity.fecha_nacimiento || '' });
+    // Grupo repetible: las filas vuelven como celdas, y el archivo de cada celda, desde la cola.
+    const definicionCaso = payload.definicion_formulario || detail?.definicion_formulario || {};
+    if (usaConstructor(definicionCaso)) {
+      Object.assign(values, valoresDesdeRespuestas(definicionCaso, payload.respuestas || {}));
+      for (const attachment of payload.adjuntos_formulario || []) {
+        if (!attachment.fila) continue;
+        const loop = gruposDelDiseno(definicionCaso).find(group => esLoop(group)
+          && (values[group.clave] || []).includes(attachment.fila));
+        if (loop) values[claveDeCelda(loop.clave, attachment.fila, attachment.clave)] = attachment;
+      }
+    }
+    const recovered = {
+      identidad: { ...emptyDniForm, dni_numero: identity.dni || '', dni_sexo: identity.sexo || '',
+        apellido: identity.apellido || '', nombres: identity.nombre || identity.nombres || '', fecha_nacimiento: identity.fecha_nacimiento || '' },
+      contacto: { celular: payload.celular || '', email_contacto: payload.email_contacto || '' },
+      apoderado: { nombre: payload.apoderado_nombre || '', apellido: payload.apoderado_apellido || '',
+        dni: payload.apoderado_dni || '', sexo: payload.apoderado_genero || '', fecha_nacimiento: payload.apoderado_fecha_nacimiento || '' },
+      valores: values,
+    };
+    // Los campos vinculados se leen de sus formularios, no de dynamicValues.
+    const definition = payload.definicion_formulario || detail?.definicion_formulario || {};
+    if (usaConstructor(definition)) camposDelDiseno(definition).forEach(field => {
+      const bound = vinculoDelCampo(field);
+      const answer = values[field.id];
+      if (bound && !String(recovered[bound.form][bound.key] ?? '').trim() && answer !== '') {
+        recovered[bound.form][bound.key] = answer;
+      }
+    });
+    setDniForm(recovered.identidad);
     setDynamicValues(values);
-    setContactForm({ celular: payload.celular || '', email_contacto: payload.email_contacto || '' });
-    setApoderadoForm({ nombre: payload.apoderado_nombre || '', apellido: payload.apoderado_apellido || '',
-      dni: payload.apoderado_dni || '', sexo: payload.apoderado_genero || '', fecha_nacimiento: payload.apoderado_fecha_nacimiento || '' });
+    setContactForm(recovered.contacto);
+    setApoderadoForm(recovered.apoderado);
     setIdentificationOrigin(identity.origen || 'manual');
     setRenaperStatus(payload.data?.meta?.renaper_estado || 'PENDIENTE');
     setRenaperResult(payload.data?.meta?.renaper_resultado || null);
@@ -1122,6 +969,25 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     capturedDefinitionRef.current = payload.definicion_formulario || { version: payload.version_capturada };
     capturedAtRef.current = payload.capturado_en || payload.created_at;
     setEditingOperation(operation);
+    // Reabrir la sección rechazada sin volver a consultar ni borrar la identidad.
+    const error = String(operation.last_error || '');
+    let step = 2;
+    let lastStep = 7;
+    if (usaConstructor(definition)) {
+      const restored = evaluarDiseno(definition, recovered, capturedAtRef.current);
+      const group = restored.grupos.find(group => group.items.some(field => {
+        const bound = vinculoDelCampo(field);
+        return (field.clave && error.includes(field.clave))
+          || (bound?.form === 'contacto' && error.includes(bound.key))
+          || (field.etiqueta && error.includes(field.etiqueta));
+      }));
+      step = group?.stepId || restored.grupos[0]?.stepId || gruposDelDiseno(definition).length + 2;
+      lastStep = gruposDelDiseno(definition).length + 2;
+    } else if (/email_contacto|celular/.test(error) && (definition.globales || []).length) {
+      step = 3;
+    }
+    setCurrentStep(step);
+    setMaxVisitedStep(lastStep);
     setFormMode(true);
   };
 
@@ -1165,6 +1031,57 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       ]);
   };
 
+  const restoreDiscardedCase = async (operation) => {
+    setQueueActionId(operation.local_id);
+    try {
+      const result = await relevamientoService.restoreDiscardedOperation(operation.local_id);
+      await refreshFormularios();
+      showToast({ type: result?.restored === false ? 'warning' : 'success',
+        message: result?.restored === false ? 'No se pudo restaurar el envío.' : 'Envío restaurado. Se reintentará el envío.' });
+    } catch (error) {
+      Alert.alert('Restaurar envío', error?.message || 'No se pudo restaurar el envío.');
+    } finally {
+      setQueueActionId('');
+    }
+  };
+
+  // Vuelve a adjuntar un archivo rechazado por el back y lo reemplaza en la cola.
+  const replaceRejectedFile = async (operation, key, asset) => {
+    setQueueActionId(operation.local_id);
+    try {
+      const fileName = asset.fileName || asset.name || String(asset.uri).split('/').pop() || 'adjunto';
+      const mimeType = asset.mimeType || mimeTypeFromName(fileName);
+      const size = asset.fileSize || asset.size || null;
+      await validateFormularioAttachment({ ...asset, fileName, mimeType, size });
+      const result = await relevamientoService.replaceRejectedAttachment(operation.local_id, key, { uri: asset.uri, fileName, mimeType, size });
+      await refreshFormularios();
+      showToast({ type: result?.success === false ? 'error' : 'success',
+        message: result?.success === false ? 'No se pudo reemplazar el adjunto.' : 'Adjunto reemplazado. Se reintentará el envío.' });
+    } catch (error) {
+      Alert.alert('Volver a adjuntar', error?.message || 'No se pudo reemplazar el adjunto.');
+    } finally {
+      setQueueActionId('');
+    }
+  };
+
+  const pickReplacementAttachment = (operation, key) => {
+    const fromPicker = async (launch) => {
+      try {
+        const result = await launch();
+        const asset = result?.canceled ? null : result?.assets?.[0];
+        if (asset?.uri) await replaceRejectedFile(operation, key, asset);
+      } catch (error) {
+        Alert.alert('Volver a adjuntar', error?.message || 'No se pudo adjuntar el archivo.');
+      }
+    };
+    Alert.alert('Volver a adjuntar', 'Elegí de dónde tomar el archivo.', [
+      { text: 'Cámara', onPress: () => fromPicker(() => ImagePicker.launchCameraAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 1 })) },
+      { text: 'Galería', onPress: () => fromPicker(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, allowsMultipleSelection: false, quality: 1 })) },
+      { text: 'Archivo', onPress: () => fromPicker(() => DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: false })) },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
+  };
+
   const applyRelevamientoState = (nextDetail, estado) => {
     setDetail((current) => ({ ...current, ...(nextDetail || {}), estado }));
   };
@@ -1175,7 +1092,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     try {
       const result = await relevamientoService.iniciarRelevamiento(detail.id);
       if (!result.success) throw new Error(result.error || 'No se pudo iniciar el relevamiento.');
-      applyRelevamientoState(result.detail, 'EN_CURSO');
+      applyRelevamientoState(result.detail, result.estado || result.detail?.estado || 'EN_CURSO');
       Alert.alert(
         'Relevamiento iniciado',
         result.pending
@@ -1206,7 +1123,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     try {
       const result = await relevamientoService.finalizarRelevamiento(detail.id);
       if (!result.success) throw new Error(result.error || 'No se pudo finalizar el relevamiento.');
-      applyRelevamientoState(result.detail, result.estado || 'FINALIZANDO');
+      applyRelevamientoState(result.detail, result.estado || result.detail?.estado || 'FINALIZANDO');
       if (result.pending) {
         Alert.alert(
           'Pendiente de sincronizacion',
@@ -1239,7 +1156,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     try {
       const result = await relevamientoService.reabrirRelevamiento(detail.id);
       if (!result.success) throw new Error(result.error || 'No se pudo reabrir el relevamiento.');
-      applyRelevamientoState(result.detail, 'EN_CURSO');
+      applyRelevamientoState(result.detail, result.estado || result.detail?.estado || 'EN_CURSO');
       Alert.alert('Relevamiento reabierto', 'Ya puedes agregar nuevas personas. Los formularios enviados no se modificaron.');
     } catch (stateError) {
       Alert.alert('Reabrir relevamiento', stateError?.message || 'No se pudo reabrir el relevamiento.');
@@ -1269,31 +1186,25 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     if (!isValidDni(dniForm.dni_numero)) {
       showToast({
         type: 'error',
-        message: 'El DNI debe tener 7 u 8 numeros.',
+        message: MENSAJE_DNI_INVALIDO,
       });
       return;
     }
     if (await dniYaFueRelevado(dniForm.dni_numero)) return;
-    const missing = usesConstructor ? faltantesDelDiseno(design.campos, design.efectivas) : [];
+    const missing = usesConstructor ? problemasDeLaCarga(design) : [];
     if (!usesConstructor && isMinorDate(dniForm.fecha_nacimiento)) {
       if (!String(apoderadoForm.nombre || '').trim()) missing.push('Nombre del apoderado');
       if (!String(apoderadoForm.apellido || '').trim()) missing.push('Apellido del apoderado');
-      if (![7, 8].includes(cleanDigits(apoderadoForm.dni).length)) missing.push('DNI válido del apoderado');
+      if (!isValidDni(apoderadoForm.dni)) missing.push(`DNI del apoderado: ${MENSAJE_DNI_INVALIDO}`);
       if (!['F', 'M'].includes(normalizeSex(apoderadoForm.sexo))) missing.push('Sexo del apoderado');
       if (!String(apoderadoForm.fecha_nacimiento || '').trim()) missing.push('Fecha de nacimiento del apoderado');
     }
     (usesConstructor ? [] : formularioFields).forEach((field) => {
-      const tipo = String(field.tipo || '').toUpperCase();
-      if (!field.requerido) return;
-      const value = dynamicValues[field.id];
-      if (tipo === 'ARCHIVO') {
-        if (!value?.uri && !value?.dataUri) missing.push(field.etiqueta || field.texto || 'Imagen requerida');
-      } else if (!String(value || '').trim()) {
-        missing.push(field.etiqueta || field.texto || 'Campo requerido');
-      }
+      const error = errorDelCampo(field, dynamicValues[field.id]);
+      if (error) missing.push(`${field.etiqueta || field.texto || 'Campo'}: ${error}`);
     });
     if (missing.length) {
-      Alert.alert('Faltan datos', `Completa antes de enviar:\n- ${missing.join('\n- ')}`);
+      Alert.alert('Revisá los datos', `Corregí antes de enviar:\n- ${missing.join('\n- ')}`);
       return;
     }
 
@@ -1308,7 +1219,8 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       if (field.scope === 'propios') return;
       const bucket = field.scope === 'requisitos' ? 'requisitos' : 'globales';
       const tipo = String(field.tipo || '').toUpperCase();
-      data[bucket][String(field.original_id || field.id)] = tipo === 'ARCHIVO'
+      // FIRMA viaja como un ARCHIVO hasta la cola: ahí la imagen pasa a adjunto y el valor a { nombre, dni }.
+      data[bucket][String(field.original_id || field.id)] = ['ARCHIVO', 'FIRMA'].includes(tipo)
         ? ((usesConstructor ? design.efectivas[field.clave] : dynamicValues[field.id]) || null)
         : (usesConstructor ? design.efectivas[field.clave] ?? '' : dynamicValues[field.id] ?? '');
     });
@@ -1324,7 +1236,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       const payload = {
         relevamiento_id: detail.id,
         version_capturada: capturedDefinitionRef.current?.version ?? detail?.definicion_formulario?.version ?? null,
-        definicion_formulario: capturedDefinitionRef.current || detail?.definicion_formulario,
+        definicion_formulario: sinCatalogos(capturedDefinitionRef.current || detail?.definicion_formulario),
         celular: contactForm.celular.trim(),
         email_contacto: contactForm.email_contacto.trim(),
         apoderado_nombre: isMinorDate(dniForm.fecha_nacimiento) ? apoderadoForm.nombre.trim() : '',
@@ -1344,12 +1256,18 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
         gps_lat: gpsCoords.gps_lat || null,
         gps_lng: gpsCoords.gps_lng || null,
         _cupo_maximo: Number(detail?.cupo_maximo || 0),
+        _cupo_disponible: detail?.cupo_disponible ?? null,
+        _cupo_completo: detail?.cupo_completo ?? null,
         data,
         ...(usesConstructor ? datosDelDiseno(definicionPreguntas, design) : {}),
-        capturado_en: editingOperation?.payload?.capturado_en || capturedAtRef.current || new Date().toISOString(),
+        capturado_en: editingOperation?.payload?.capturado_en || capturedAtRef.current || ahoraCorregido().toISOString(),
         campos_definicion: capturedFields,
         finalizar: false,
       };
+      // El GPS faltante no bloquea: la carga se guarda y el back la deja observada.
+      if (sinGpsObservado(payload.definicion_formulario, payload)) {
+        showToast({ type: 'warning', message: 'Este relevamiento pide ubicación y no se pudo obtener. La carga se guarda igual y queda observada.' });
+      }
       const result = editingOperation
         ? await relevamientoService.correctFailedFormulario(editingOperation.local_id, payload)
         : await relevamientoService.saveBecasFormulario(payload);
@@ -1393,8 +1311,8 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     }
     if (usesConstructor) {
       const group = design.grupos.find(item => item.stepId === currentStep);
-      const missing = group ? faltantesDelDiseno(group.items.filter(item => item.tipo !== 'texto'), design.efectivas) : [];
-      if (missing.length) { Alert.alert('Faltan datos', 'Completá antes de continuar: ' + missing.join(', ')); return; }
+      const missing = group ? problemasDeLaCarga(design, [group]) : [];
+      if (missing.length) { Alert.alert('Revisá los datos', 'Corregí antes de continuar: ' + missing.join(', ')); return; }
     }
     if (!usesConstructor && currentStep === 2) {
       const missing = getMissingPersonFields();
@@ -1425,14 +1343,14 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     if (!isValidDni(dniForm.dni_numero)) {
       showToast({
         type: 'error',
-        message: 'El DNI debe tener 7 u 8 números.',
+        message: MENSAJE_DNI_INVALIDO,
       });
       return;
     }
-    if (!['F', 'M'].includes(normalizeSex(dniForm.dni_sexo))) {
+    if (!['F', 'M', 'X'].includes(normalizeSex(dniForm.dni_sexo))) {
       showToast({
         type: 'error',
-        message: 'Seleccioná sexo F o M.',
+        message: 'Seleccioná sexo F, M o X.',
       });
       return;
     }
@@ -1460,8 +1378,19 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       return;
     }
 
-    const netState = await NetInfo.fetch();
-    if (!netState.isConnected || netState.isInternetReachable === false) {
+    // personas/consultar solo acepta F/M: con X no se consulta y se pasa a carga manual.
+    if (!consultaPadronPermitida(normalizeSex(dniForm.dni_sexo))) {
+      setDniForm((prev) => clearPersonIdentityFields(prev));
+      setIdentificationOrigin('manual');
+      setRenaperStatus('PENDIENTE');
+      setRenaperResult(null);
+      setRenaperError('Con sexo X no se consulta la base. Completá los datos a mano; la carga queda pendiente de validación.');
+      showToast({ type: 'info', message: 'Con sexo X no se consulta la base. Completá los datos a mano; la carga queda pendiente de validación.' });
+      goToAssignedStep(2);
+      return;
+    }
+
+    if (!(await hayRed())) {
       setDniForm((prev) => clearPersonIdentityFields(prev));
       setIdentificationOrigin('manual');
       setRenaperStatus('ERROR');
@@ -1549,16 +1478,6 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     }
   };
 
-  const parseOptions = (options) => {
-    if (Array.isArray(options)) return options;
-    try {
-      const parsed = JSON.parse(options || '[]');
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  };
-
   const renderDateInput = ({
     pickerKey,
     label,
@@ -1606,11 +1525,13 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
 
     if (Platform.OS === 'web') {
       return (
-        <TextInput
-          value={value}
-          onChangeText={onSelect}
-          placeholder="DD/MM/AAAA"
-          style={[styles.textInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.surface }]}
+        <WebDateInput
+          value={isoValue || ''}
+          onSelect={onSelect}
+          label={label}
+          required={required}
+          maximumDate={maximumDate}
+          style={styles.textInput}
         />
       );
     }
@@ -1635,178 +1556,40 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     const value = usesConstructor ? valorDelCampo(field, designState) : dynamicValues[field.id] ?? '';
     const readOnly = usesConstructor && esIdentidad(field)
       && (field.vinculo === 'dni' || isValidatedIdentity(identificationOrigin));
-    const options = parseOptions(field.opciones).filter(option => !optionSearch[field.id]
-      || String(option).toLocaleLowerCase().includes(optionSearch[field.id].toLocaleLowerCase()));
-    const setValue = (nextValue) => {
-      const bound = usesConstructor ? vinculoDelCampo(field) : null;
+    const escribir = (campo, nextValue) => {
+      const bound = usesConstructor ? vinculoDelCampo(campo) : null;
       if (bound?.form === 'identidad') setDniForm(prev => ({ ...prev, [bound.key]: nextValue }));
       else if (bound?.form === 'contacto') setContactForm(prev => ({ ...prev, [bound.key]: nextValue }));
-      else if (bound?.form === 'apoderado') setApoderadoForm(prev => ({ ...prev, [bound.key]: nextValue }));
-      else setDynamicValues(prev => ({ ...prev, [field.id]: nextValue }));
+      else if (bound?.form === 'apoderado') setApoderadoForm(prev => ({ ...prev, [bound.key]: esCampoDniApoderado(campo) ? tecleadoDniSinBorrar(nextValue) : nextValue }));
+      else setDynamicValues(prev => ({ ...prev, [campo.id]: nextValue }));
     };
-    if (readOnly) return (
-      <View key={field.id} style={styles.formGroup}>
-        <Text style={[styles.inputLabel, { color: theme.colors.text, fontFamily: typography.semibold }]}>{field.etiqueta}</Text>
-        <View style={[styles.identityReadOnlyBox, { borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceAlt }]}>
-          <Text style={[styles.identityReadOnlyText, { color: theme.colors.text, fontFamily: typography.bold }]}>{String(value || '-')}</Text>
-        </View>
-      </View>
-    );
-    const searchInput = field.presentacion === 'BUSCADOR' ? (
-      <TextInput value={optionSearch[field.id] || ''} onChangeText={text => setOptionSearch(prev => ({ ...prev, [field.id]: text }))}
-        accessibilityLabel={'Buscar opciones de ' + field.etiqueta} placeholder="Buscar opciones"
-        placeholderTextColor={theme.colors.textSoft}
-        style={[styles.textInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.surface }]} />
-    ) : null;
-    const tipo = String(field.tipo || '').toUpperCase();
-    const isObservationField = /observaci[oó]n|observaciones/i.test(String(field.etiqueta || field.texto || ''));
-
-    if (['SELECTOR', 'SELECT', 'CHOICE'].includes(tipo)) {
-      return (
-        <View key={field.id} style={styles.formGroup}>
-          <Text style={[styles.inputLabel, { color: theme.colors.text, fontFamily: typography.semibold }]}>
-            {field.etiqueta}{field.requerido ? ' *' : ''}
-          </Text>
-          {searchInput}
-          <View style={styles.optionWrap}>
-            {options.map((option) => {
-              const selected = value === option;
-              return (
-                <Pressable
-                  key={option}
-                  onPress={() => setValue(option)}
-                  style={[
-                    styles.optionChip,
-                    { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
-                    selected && { borderColor: theme.colors.primary, backgroundColor: `${theme.colors.primary}18` },
-                  ]}
-                >
-                  <Text style={[styles.optionText, { color: selected ? theme.colors.primary : theme.colors.text, fontFamily: selected ? typography.bold : typography.medium }]}>
-                    {option}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-      );
-    }
-
-    if (['SELECTOR_MULTIPLE', 'MULTISELECT', 'MULTIPLE'].includes(tipo)) {
-      const selectedValues = Array.isArray(value) ? value : [];
-      return (
-        <View key={field.id} style={styles.formGroup}>
-          <Text style={[styles.inputLabel, { color: theme.colors.text, fontFamily: typography.semibold }]}>
-            {field.etiqueta}{field.requerido ? ' *' : ''}
-          </Text>
-          {searchInput}
-          <View style={styles.optionWrap}>
-            {options.map((option) => {
-              const selected = selectedValues.includes(option);
-              return (
-                <Pressable
-                  key={option}
-                  onPress={() => setValue(selected
-                    ? selectedValues.filter((item) => item !== option)
-                    : [...selectedValues, option])}
-                  style={[
-                    styles.optionChip,
-                    { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
-                    selected && { borderColor: theme.colors.primary, backgroundColor: `${theme.colors.primary}18` },
-                  ]}
-                >
-                  <Ionicons name={selected ? 'checkbox' : 'square-outline'} size={17} color={selected ? theme.colors.primary : theme.colors.icon} />
-                  <Text style={[styles.optionText, { color: selected ? theme.colors.primary : theme.colors.text, fontFamily: selected ? typography.bold : typography.medium }]}>{option}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-      );
-    }
-
-    if (['DATE', 'FECHA'].includes(tipo)) {
-      return (
-        <View key={field.id} style={styles.formGroup}>
-          <Text style={[styles.inputLabel, { color: theme.colors.text, fontFamily: typography.semibold }]}>{field.etiqueta}{field.requerido ? ' *' : ''}</Text>
-          {renderDateInput({
-            pickerKey: `dynamic-${field.id}`,
-            label: field.etiqueta,
-            value,
-            onSelect: setValue,
-            required: field.requerido,
-          })}
-        </View>
-      );
-    }
-
-    if (tipo === 'ARCHIVO') {
-      const fileValue = value;
-      const isImageFile = String(fileValue?.mimeType || '').startsWith('image/');
-      return (
-        <View key={field.id} style={styles.formGroup}>
-          <Text style={[styles.inputLabel, { color: theme.colors.text, fontFamily: typography.semibold }]}>
-            {field.etiqueta}{field.requerido ? ' *' : ''}
-          </Text>
-          {fileValue?.uri || fileValue?.dataUri ? (
-            <View style={[styles.dynamicImageBox, { borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceAlt }]}>
-              {isImageFile ? (
-                <TouchableOpacity activeOpacity={0.86} onPress={() => previewDynamicImage(field)} style={styles.dynamicImagePreviewWrap}>
-                  <Image source={{ uri: fileValue.uri || fileValue.dataUri }} style={styles.dynamicImagePreview} resizeMode="cover" />
-                </TouchableOpacity>
-              ) : (
-                <View style={styles.dynamicImagePreviewWrap}>
-                  <Ionicons name="document-text-outline" size={42} color={theme.colors.icon} />
-                  <Text style={[styles.filePlaceholderText, { color: theme.colors.text, fontFamily: typography.medium }]} numberOfLines={2}>
-                    {fileValue.fileName || 'Documento adjunto'}
-                  </Text>
-                </View>
-              )}
-              <View style={styles.dynamicImageActions}>
-                <TouchableOpacity onPress={() => openDynamicImageActions(field)} style={[styles.dynamicImageAction, { borderColor: theme.colors.border, backgroundColor: theme.colors.surface }]}>
-                  <Ionicons name="swap-horizontal-outline" size={16} color={theme.colors.text} />
-                  <Text style={[styles.dynamicImageActionText, { color: theme.colors.text, fontFamily: typography.bold }]}>CAMBIAR</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => removeDynamicImage(field)} style={[styles.dynamicImageAction, styles.dynamicImageDeleteAction, { borderColor: theme.colors.border, backgroundColor: theme.colors.surface }]}>
-                  <Ionicons name="trash-outline" size={16} color={theme.colors.danger} />
-                </TouchableOpacity>
-              </View>
-            </View>
-          ) : (
-            <TouchableOpacity
-              activeOpacity={0.86}
-              onPress={() => openDynamicImageActions(field)}
-              style={[styles.filePlaceholder, { borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceAlt }]}
-            >
-              <Ionicons name="image-outline" size={24} color={theme.colors.icon} />
-              <Text style={[styles.filePlaceholderText, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>
-                Tocar para sacar una foto o elegir un archivo
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      );
-    }
-
+    const setValue = (nextValue) => {
+      escribir(field, nextValue);
+      // Cambiar la provincia vacía las localidades que dependen de ella (Cambio 418).
+      if (field.fuente_opciones === 'provincia' && nextValue !== value) {
+        dependientesDe(formularioFields, field.clave).forEach(campo => escribir(campo, ''));
+      }
+    };
+    const campoProvincia = field.fuente_opciones === 'localidad' && field.depende_de
+      ? formularioFields.find(campo => campo.clave === field.depende_de) : null;
+    const provincia = campoProvincia ? valorDelCampo(campoProvincia, designState) : '';
     return (
-      <View key={field.id} style={styles.formGroup}>
-        <Text style={[styles.inputLabel, { color: theme.colors.text, fontFamily: typography.semibold }]}>
-          {field.etiqueta}{field.requerido ? ' *' : ''}
-        </Text>
-        <TextInput
-          value={String(value ?? '')}
-          onChangeText={setValue}
-          multiline={tipo === 'TEXTAREA' || isObservationField}
-          keyboardType={tipo === 'INT' || tipo === 'NUMERO' ? 'numeric' : 'default'}
-          style={[
-            styles.textInput,
-            (tipo === 'TEXTAREA' || isObservationField) && styles.textArea,
-            { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
-          ]}
-          placeholderTextColor={theme.colors.textSoft}
-          placeholder="Completar"
-        />
-      </View>
+      <CampoFormulario
+        key={field.id}
+        field={field}
+        value={value}
+        onChange={setValue}
+        catalogos={catalogos}
+        provincia={provincia}
+        readOnly={readOnly}
+        busqueda={optionSearch[field.id] || ''}
+        onBuscar={text => setOptionSearch(prev => ({ ...prev, [field.id]: text }))}
+        renderFecha={renderDateInput}
+        onAbrirArchivo={openDynamicImageActions}
+        onQuitarArchivo={removeDynamicImage}
+        onVerArchivo={previewDynamicImage}
+        onFirmar={saveDynamicSignature}
+      />
     );
   };
 
@@ -1875,9 +1658,9 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
                 <Text style={[styles.inputLabel, { color: theme.colors.text, fontFamily: typography.semibold }]}>DNI *</Text>
                 <TextInput
                   value={apoderadoForm.dni}
-                  onChangeText={(value) => setApoderadoForm((prev) => ({ ...prev, dni: cleanDigits(value).slice(0, 8) }))}
+                  onChangeText={(value) => setApoderadoForm((prev) => ({ ...prev, dni: tecleadoDniSinBorrar(value) }))}
                   keyboardType="number-pad"
-                  maxLength={8}
+                  maxLength={DNI_MAXLENGTH_TECLEADO}
                   style={[styles.textInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.surface }]}
                   placeholder="DNI del apoderado"
                   placeholderTextColor={theme.colors.textSoft}
@@ -2143,7 +1926,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
                 value={dniForm.dni_numero}
                 onChangeText={(value) => updateDniField('dni_numero', value)}
                 keyboardType="number-pad"
-                maxLength={8}
+                maxLength={DNI_MAXLENGTH_TECLEADO}
                 style={[styles.identityTextInput, { color: theme.colors.text, fontFamily: typography.semibold }]}
                 placeholder="Ej: 30111222"
                 placeholderTextColor={theme.colors.textSoft}
@@ -2153,7 +1936,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
           <View style={styles.formGroup}>
             <Text style={[styles.inputLabel, { color: theme.colors.text, fontFamily: typography.semibold }]}>Sexo DNI *</Text>
             <View style={[styles.sexSegmented, { backgroundColor: theme.colors.surfaceAlt, borderColor: theme.colors.border }]}>
-              {['F', 'M'].map((option) => {
+              {['F', 'M', 'X'].map((option) => {
                 const selected = dniForm.dni_sexo === option;
                 return (
                   <Pressable
@@ -2199,18 +1982,9 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     if (usesConstructor) {
       const group = design.grupos.find(item => item.stepId === currentStep);
       if (group) return (
-        <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
-          <Text style={[styles.cardTitle, { color: theme.colors.text, fontFamily: typography.bold }]}>{group.titulo}</Text>
-          {!!group.subtitulo && <Text style={[styles.personMeta, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>{group.subtitulo}</Text>}
-          {group.items.map(item => item.tipo === 'texto' ? (
-            <Text key={item.clave} style={[styles.personMeta, { color: theme.colors.text, fontFamily: typography.medium }]}>
-              {String(item.texto || '').split(/(https?:\/\/[^\s]+)/g).map((part, index) => /^https?:\/\//.test(part) ? (
-                <Text key={index} accessibilityRole="link" style={{ color: theme.colors.primary, textDecorationLine: 'underline' }}
-                  onPress={() => WebBrowser.openBrowserAsync(part).catch(() => Alert.alert('Enlace', 'No se pudo abrir el enlace.'))}>{part}</Text>
-              ) : part)}
-            </Text>
-          ) : renderDynamicField(item))}
-        </View>
+        <GrupoFormulario group={group} renderCampo={renderDynamicField}
+          valores={dynamicValues} onFilas={setDynamicValues}
+          onEnlaceFallido={() => Alert.alert('Enlace', 'No se pudo abrir el enlace.')} />
       );
       return (
         <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
@@ -2218,8 +1992,14 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
           {design.grupos.map(item => (
             <View key={item.clave}>
               <Text style={[styles.formSectionTitle, { color: theme.colors.text, fontFamily: typography.semibold }]}>{item.titulo}</Text>
-              {item.items.filter(field => field.tipo !== 'texto').map(field => {
-                const value = design.efectivas[field.clave];
+              {(esLoop(item) ? item.celdas : item.items.filter(field => field.tipo !== 'texto')).map(field => {
+                // Las celdas de un grupo repetible se leen de su fila («Nombre (Integrante 2)»).
+                const value = esLoop(item) ? design.valoresCeldas[field.clave] : design.efectivas[field.clave];
+                if (String(field.tipo || '').toUpperCase() === 'FIRMA') return <View key={field.clave} style={styles.formGroup}>
+                  <Text style={[styles.k, { color: theme.colors.text, fontFamily: typography.semibold }]}>{field.etiqueta}</Text>
+                  {value?.uri || value?.dataUri || value?.firmante ? <ResumenFirma value={value} /> : (
+                    <Text style={[styles.v, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>-</Text>)}
+                </View>;
                 const label = field.tipo === 'ARCHIVO' ? value?.fileName || value?.nombre || '-'
                   : Array.isArray(value) ? value.join(', ') : String(value ?? '-');
                 return <View key={field.clave} style={styles.kvRow}>
@@ -2435,7 +2215,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
             },
           ]}
           keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          keyboardDismissMode={keyboardDismissModeFor(Platform.OS === 'ios' ? 'interactive' : 'on-drag')}
         >
           {loading ? (
             <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -2622,7 +2402,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     const formulariosCount = formularios.length ? formularios.filter((item) => item.estado !== 'DESCARTADO' || item.remote_formulario_id).length
       : Number(detail?.formularios_count || detail?.personas_count || 0);
     const cupoMaximo = Number(detail?.cupo_maximo || 0);
-    const cupoCompleto = cupoMaximo > 0 && formulariosCount >= cupoMaximo;
+    const cupoCompleto = calcularCupoCompleto(detail, formulariosCount, sinEnviarCount);
     const relevamientoEstado = String(detail?.estado || '').toUpperCase();
     const isWithinAssignedPeriod = isDateTimeActive(detail?.fecha_asignada, detail?.fecha_hasta, now);
     const isPaused = Boolean(detail?.pausado);
@@ -2719,7 +2499,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
                 </View>
               ) : null}
 
-              {relevamientoEstado === 'FINALIZADO' ? (
+              {puedeReabrir(detail, ahoraCorregido()) ? (
                 <TouchableOpacity
                   disabled={changingRelevamientoState}
                   onPress={confirmarReapertura}
@@ -2794,7 +2574,20 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
                         {operation.payload?.datos_identificacion?.dni ? `Caso DNI ${operation.payload.datos_identificacion.dni}` : 'Operación del relevamiento'}
                       </Text>
                       <Text accessibilityRole="alert" style={[styles.personMeta, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>{operation.last_error}</Text>
+                      {ultimoIntento(operation) ? (
+                        <Text style={[styles.personMeta, { color: theme.colors.textSoft }]}>Último intento: {ultimoIntento(operation)}</Text>
+                      ) : null}
+                      {Object.entries(operation.payload?.attachment_results || {}).map(([key, result]) => (
+                        <Text key={key} style={[styles.personMeta, { color: theme.colors.textSoft }]}>
+                          {result?.status === 'DISCARDED' ? 'Adjunto descartado' : 'Adjunto rechazado'}: {result?.message}
+                        </Text>
+                      ))}
                       <View style={styles.queueActions}>
+                        {Object.entries(operation.payload?.attachment_results || {})
+                          .filter(([, result]) => result?.status === 'REJECTED')
+                          .map(([key]) => (
+                            <CustomButton key={key} title="Volver a adjuntar" iconLeft="attach-outline" variant="secondary" onPress={() => pickReplacementAttachment(operation, key)} disabled={!!queueActionId} />
+                          ))}
                         {operation.last_error_code === 'ALTA_INVALIDA' && !operation.payload.remote_formulario_id ? (
                           <CustomButton title="Corregir" iconLeft="create-outline" variant="secondary" onPress={() => correctFailedCase(operation)} disabled={!!queueActionId} />
                         ) : null}
@@ -2803,6 +2596,31 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
                       </View>
                     </View>
                   ))}
+                </View>
+              ) : null}
+
+              {discardedOperations.length > 0 ? (
+                <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+                  <TouchableOpacity onPress={() => setDiscardedOpen((open) => !open)} style={styles.peopleHeaderRow}>
+                    <Text style={[styles.cardTitle, { color: theme.colors.text, fontFamily: typography.bold }]}>Descartadas ({discardedOperations.length})</Text>
+                    <Ionicons name={discardedOpen ? 'chevron-up' : 'chevron-down'} size={18} color={theme.colors.icon} />
+                  </TouchableOpacity>
+                  {discardedOpen ? discardedOperations.map((operation) => {
+                    const datos = operation.payload?.datos_identificacion || {};
+                    const nombre = `${datos.apellido || ''} ${datos.nombre || ''}`.trim();
+                    return (
+                      <View key={operation.local_id} style={styles.formGroup}>
+                        <Text style={[styles.personName, { color: theme.colors.text, fontFamily: typography.bold }]}>
+                          {nombre || (datos.dni ? `Caso DNI ${datos.dni}` : 'Operación del relevamiento')}
+                        </Text>
+                        {datos.dni ? <Text style={[styles.personMeta, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>DNI {datos.dni}</Text> : null}
+                        {operation.last_error ? <Text style={[styles.personMeta, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>{operation.last_error}</Text> : null}
+                        <View style={styles.queueActions}>
+                          <CustomButton title="Restaurar" iconLeft="refresh-outline" variant="secondary" onPress={() => restoreDiscardedCase(operation)} disabled={!!queueActionId} />
+                        </View>
+                      </View>
+                    );
+                  }) : null}
                 </View>
               ) : null}
 
@@ -2868,7 +2686,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
                 style={[
                   styles.tabChipText,
                   { color: theme.colors.text, fontFamily: typography.medium },
-                  selected && { color: '#A11F60', fontFamily: typography.bold },
+                  selected && { color: designColors.textBrand, fontFamily: typography.bold },
                 ]}
               >
                 {tab}
@@ -3685,12 +3503,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   countPillValue: {
-    color: '#A11F60',
+    color: designColors.textBrand,
     fontSize: fontSizes.lg,
     lineHeight: 24,
   },
   countPillLabel: {
-    color: '#A11F60',
+    color: designColors.textBrand,
     fontSize: fontSizes.xxs,
   },
   peopleHeaderRow: {

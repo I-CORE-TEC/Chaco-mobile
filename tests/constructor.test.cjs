@@ -19,7 +19,7 @@ test('constructor order overrides catalogue orden and the former fixed scope ste
   assert.equal(evaluated.grupos.map(g => g.clave).join(','), 'g-global,g-segmento');
   assert.equal(evaluated.campos.map(f => f.clave).join(','), 'cp-otro,pg-1,rn-2');
   assert.equal(api.usaConstructor({globales: []}), false);
-  assert.equal(api.usaConstructor({items: []}), true);
+  assert.equal(api.usaConstructor({items: []}), false); // P9: items vacio cae al camino legacy
 });
 
 test('ordered texts, overridden labels and group subtitles are preserved', async () => {
@@ -87,14 +87,17 @@ test('hidden required attachment is neither required nor included in answers', a
   assert.equal(api.faltantesDelDiseno(result.campos, result.efectivas).length, 0);
 });
 
-test('link-only fields and empty groups disappear; unavailable condition sources are ignored', async () => {
+// Parity with condiciones.py: the server already nulls conditions on sources outside the
+// channel when it serves the definition (BEC-04); whatever still arrives is evaluated as is.
+test('link-only fields and empty groups disappear; a source missing from the definition evaluates as empty', async () => {
   const {definition: api} = await setup();
   const d = definition([group('g-link', [field('pg-1', {canal: 'link', obligatorio: true})]),
-    group('g-app', [field('cp-app', {condicion: {reglas: [{fuente: 'pg-1', op: 'es', valor: 'Sí'}]}})])]);
-  const result = api.evaluarDiseno(d, state(), capturedAt);
+    group('g-app', [field('cp-vacio', {condicion: {reglas: [{fuente: 'pg-1', op: 'vacio'}]}}),
+      field('cp-completo', {condicion: {reglas: [{fuente: 'pg-1', op: 'completo'}]}})])]);
+  const result = api.evaluarDiseno(d, state({'pg-1': 'Sí'}), capturedAt);
   assert.equal(result.grupos.length, 1);
   assert.equal(result.grupos[0].clave, 'g-app');
-  assert.equal(result.campos[0].clave, 'cp-app');
+  assert.equal(result.campos.map(f => f.clave).join(','), 'cp-vacio');
 });
 
 test('required numeric zero is valid, empty multiple choice and impossible dates are not', async () => {
@@ -205,4 +208,63 @@ test('hidden source behaves as empty in chained conditions; any/all modes are pr
   const result = api.evaluarDiseno(d, state({'pg-1': 'No', 'cp-hidden': 'Old answer'}), capturedAt);
   assert.equal(Object.hasOwn(result.efectivas, 'cp-hidden'), false);
   assert.ok(result.campos.some(f => f.clave === 'cp-next'));
+});
+
+
+test('integer validation works offline for optional answers, zero, negatives and pasted text', async () => {
+  const runtime = await setup();
+  runtime.setOnline(false);
+  const api = runtime.definition;
+  for (const tipo of ['INT', 'NUMERO']) {
+    const f = {clave: 'cp-num', etiqueta: 'Cantidad', tipo};
+    for (const value of ['', 0, '-12', ' 23 ']) assert.equal(api.errorDelCampo(f, value), '');
+    for (const value of ['abc', '12.5', '12,5', '1e3', '3 personas']) {
+      assert.match(api.errorDelCampo(f, value), /número entero/);
+      assert.match(api.problemasDelDiseno([f], {'cp-num': value})[0], /Cantidad: Ingresá/);
+    }
+    assert.match(api.errorDelCampo({...f, requerido: true}, ''), /obligatorio/);
+  }
+  assert.equal(api.errorDelCampo({tipo: 'STRING'}, '123 letras'), '');
+});
+
+
+test('linked email is validated before sync while plain text remains unrestricted', async () => {
+  const r = await setup();
+  r.setOnline(false);
+  const f = {tipo: 'STRING', vinculo: 'email'};
+  for (const value of ['mal', 'a@', 'a b@example.com', 'a@example']) assert.match(r.definition.errorDelCampo(f, value), /correo electrónico válido/);
+  for (const value of ['', 'qa@example.com', 'qa+test@sub.example.com']) assert.equal(r.definition.errorDelCampo(f, value), '');
+  assert.equal(r.definition.errorDelCampo({tipo: 'STRING'}, 'cualquier texto'), '');
+});
+
+
+test('DNI del apoderado: 7 u 8 dígitos tras quitar lo que no es dígito, vacío y oculto no se validan', async () => {
+  const {definition: api} = await setup();
+  const dni = field('pg-9', {origen: 'persona_vinculada', vinculo: 'dni', texto: 'DNI del apoderado'});
+  const campo = {...dni, etiqueta: dni.texto};
+  const MENSAJE = 'Ingresá un DNI de 7 u 8 números (podés escribirlo con o sin puntos).';
+  assert.equal(api.errorDelCampo(campo, '343333333'), MENSAJE);
+  assert.match(api.problemasDelDiseno([campo], {'pg-9': '343333333'})[0], /DNI del apoderado: Ingresá un DNI de 7 u 8 números/);
+  for (const ok of ['34333333', '3433333', '34.333.333', '34-333-333', '34 333 333', '']) assert.equal(api.errorDelCampo(campo, ok), '', ok);
+  assert.equal(api.errorDelCampo(campo, '123456'), MENSAJE);
+  // #1441: con letras se rechaza en vez de borrárselas («3433333A» no es 3433333).
+  for (const malo of ['3433333A', '34333O33', 'abc']) assert.equal(api.errorDelCampo(campo, malo), MENSAJE, malo);
+  // Otro vínculo de la persona vinculada no se ve afectado.
+  assert.equal(api.errorDelCampo({...campo, vinculo: 'nombre'}, '343333333'), '');
+  // Oculto por condición: el motor lo saca de efectivas y de los campos evaluados.
+  const d = definition([group('g', [field('pg-1'),
+    {...dni, condicion: {reglas: [{fuente: 'pg-1', op: 'es', valor: 'Sí'}]}}])]);
+  const oculto = api.evaluarDiseno(d, state({'pg-1': 'No'}, {apoderado: {dni: '343333333'}}), capturedAt);
+  assert.deepEqual(api.problemasDelDiseno(oculto.campos, oculto.efectivas), []);
+  const visible = api.evaluarDiseno(d, state({'pg-1': 'Sí'}, {apoderado: {dni: '343333333'}}), capturedAt);
+  assert.equal(api.problemasDelDiseno(visible.campos, visible.efectivas).length, 1);
+});
+
+test('DNI del apoderado viaja solo con dígitos en apoderado_dni y en respuestas', async () => {
+  const {definition: api} = await setup();
+  const d = definition([group('g', [field('pg-9', {origen: 'persona_vinculada', vinculo: 'dni'})])]);
+  const result = api.evaluarDiseno(d, state({}, {apoderado: {dni: '34.333.333'}}), capturedAt);
+  const datos = api.datosDelDiseno(d, result);
+  assert.equal(datos.apoderado_dni, '34333333');
+  assert.equal(datos.respuestas['pg-9'], '34333333');
 });

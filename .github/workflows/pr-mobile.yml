@@ -14,10 +14,32 @@ permissions:
   contents: read
 
 jobs:
+  version-subida:
+    name: Versión subida
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Hace falta el commit base para leer su app.json con `git show`.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+
+      - name: Verificar que la versión subió
+        run: node scripts/verificar-version.js "${{ github.event.pull_request.base.sha }}"
+
   mobile-check:
     name: Expo Doctor
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Playwright 1.56 supports Ubuntu 24.04; keep the runner compatible with the lockfile.
+    runs-on: ubuntu-24.04
+    # Normalmente tarda ~4 min. Con el espejo de apt lento, instalar Chromium llegó a 7 min
+    # y el job se cortó a los 10 con todos los pasos en verde.
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
