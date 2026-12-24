@@ -2607,8 +2607,10 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
                 onPress={startNewCase}
                 style={[styles.primaryAction, { backgroundColor: theme.colors.primary }]}
               >
-                <Ionicons name="person-add-outline" size={18} color="#FFFFFF" />
-                <Text style={[styles.primaryActionText, { fontFamily: typography.bold }]}>AGREGAR PERSONA</Text>
+                {startingCase
+                  ? <ActivityIndicator size="small" color="#FFFFFF" />
+                  : <Ionicons name="person-add-outline" size={18} color="#FFFFFF" />}
+                <Text style={[styles.primaryActionText, { fontFamily: typography.bold }]}>{startingCase ? 'ABRIENDO…' : 'AGREGAR PERSONA'}</Text>
               </TouchableOpacity> : null}
               {cupoCompleto ? (
                 <View style={[styles.card, { backgroundColor: '#FEF2F2', borderColor: '#EF4444' }]}>
