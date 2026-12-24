@@ -13,8 +13,10 @@ const field = (clave, texto, extra = {}) => ({tipo_item: 'campo', clave, texto, 
 const group = (clave, titulo, items, extra = {}) => ({tipo: 'grupo', clave, titulo, items, ...extra});
 
 async function mount(items, options = {}) {
-  const runtime = await setup();
-  let definition = {items, version: 3, acepta_respuestas: true, ...(options.catalogos ? {catalogos: options.catalogos} : {})};
+  const runtime = options.runtime || await setup();
+  const atrasRef = {current: null};
+  let cerrado = 0;
+  let definition = {items, version: options.version || 3, acepta_respuestas: true, ...(options.catalogos ? {catalogos: options.catalogos} : {})};
   let submitted;
   const alerts = [];
   const detail = () => ({id: 1, estado: 'EN_CURSO', source: 'asignado', backend: 'django_becas',
@@ -41,6 +43,7 @@ async function mount(items, options = {}) {
       data: {dni: '30123456', sexo: 'F', nombre: 'Ana', apellido: 'Prueba', fecha_nacimiento: '1991-03-14'}};}},
     '../services/relevamientoService': {__esModule: true, default: service, validateFormularioAttachment: async () => {}},
     '../services/becasApi': {becasRequest: async () => ({})},
+    '../services/becasBorrador': runtime.load('./becasBorrador'),
     '../theme/statusBadges': {relevamientoBadge: state => ({label: state}), casoBadge: state => ({label: state})},
     '../context/ThemeContext': {useTheme: () => ({theme, typography: {bold: 'Manrope', medium: 'Manrope', semibold: 'Manrope', regular: 'Manrope'}})},
     '../context/ToastContext': {useToast: () => ({showToast: value => alerts.push(value), showAlert: (...args) => alerts.push(args)})},
@@ -97,7 +100,7 @@ async function mount(items, options = {}) {
   vm.runInContext('(function(require,module,exports){' + code + '\n})', context)(
     name => resolve(screensDir, name), module, module.exports);
   let tree;
-  await renderer.act(async () => {tree = renderer.create(React.createElement(module.exports.default, {relevamientoId: 1, onClose() {}}));});
+  await renderer.act(async () => {tree = renderer.create(React.createElement(module.exports.default, {relevamientoId: 1, atrasRef, onClose() {cerrado += 1;}}));});
   const text = node => node.children.map(value => typeof value === 'string' ? value : typeof value === 'number' ? String(value) : text(value)).join('');
   const labels = () => tree.root.findAllByType('Text').map(text);
   const press = async (label, type = 'TouchableOpacity') => {
@@ -112,7 +115,8 @@ async function mount(items, options = {}) {
     await press('F', 'Pressable');
     await press('SIGUIENTE');
   };
-  return {tree, labels, press, identify, alerts, submitted: () => submitted,
+  return {tree, labels, press, identify, alerts, runtime, atras: () => renderer.act(async () => {atrasRef.current();}), cerrado: () => cerrado,
+    submitted: () => submitted,
     replaceDefinition: next => {definition = next;}, close: async () => renderer.act(async () => tree.unmount())};
 }
 
@@ -450,4 +454,88 @@ test('sin catálogo guardado Provincia y Localidad siguen como texto libre', asy
     await ui.press('SIGUIENTE'); await ui.press('CONFIRMAR CASO');
     assert.equal(ui.submitted().respuestas['pg-10'], 'Chaco');
   } finally {await ui.close();}
+});
+
+// ---- Borrador, Atrás y confirmación al salir ----
+
+const disenoConTexto = [group('g-data', 'Datos', [field('pg-1', 'Ocupación')])];
+const ultimaAlerta = ui => ui.alerts.filter(Array.isArray).at(-1);
+const responder = (ui, texto) => renderer.act(async () => {
+  await ultimaAlerta(ui)[2].find(boton => boton.text === texto).onPress?.();
+});
+const escribir = (ui, etiqueta, valor) => renderer.act(async () => {
+  ui.tree.root.findAllByType('TextInput').find(node => node.props.accessibilityLabel === etiqueta).props.onChangeText(valor);
+});
+const ocupacion = ui => ui.tree.root.findAllByType('TextInput').find(node => node.props.accessibilityLabel === 'Ocupación')?.props.value;
+
+test('Atrás con una persona a medio cargar confirma, guarda el borrador y «Continuar» lo recupera', async () => {
+  const ui = await mount(disenoConTexto);
+  let otra;
+  try {
+    await ui.press('AGREGAR PERSONA'); await ui.identify();
+    await escribir(ui, 'Ocupación', 'Albañil');
+    await ui.atras();
+    assert.equal(ultimaAlerta(ui)[0], '¿Salir sin enviar?');
+    assert.equal(ui.cerrado(), 0);
+    await responder(ui, 'Seguir cargando');
+    assert.equal(ocupacion(ui), 'Albañil');
+    await ui.atras(); await responder(ui, 'Salir');
+    assert.equal(ocupacion(ui), undefined, 'vuelve al detalle, no sale de la app');
+    assert.equal(ui.cerrado(), 0);
+    await ui.atras();
+    assert.equal(ui.cerrado(), 1, 'desde el detalle, Atrás vuelve a la lista');
+
+    otra = await mount(disenoConTexto, {runtime: ui.runtime});
+    await otra.press('AGREGAR PERSONA');
+    assert.equal(ultimaAlerta(otra)[0], 'Tenés una carga sin terminar');
+    assert.match(ultimaAlerta(otra)[1], /Prueba Ana, DNI 30123456/);
+    await responder(otra, 'Continuar');
+    assert.equal(ocupacion(otra), 'Albañil');
+    await otra.press('SIGUIENTE'); await otra.press('CONFIRMAR CASO');
+    assert.equal(otra.submitted().respuestas['pg-1'], 'Albañil');
+    assert.equal(otra.submitted().datos_identificacion.dni, '30123456');
+    assert.equal(await ui.runtime.load('./becasBorrador').leerBorradorBecas(1), null, 'enviado: sin borrador');
+  } finally {await otra?.close(); await ui.close();}
+  assert.equal(await ui.runtime.load('./becasBorrador').leerBorradorBecas(1), null, 'cerrar la pantalla no lo revive');
+});
+
+test('sin nada cargado Atrás vuelve al detalle sin preguntar', async () => {
+  const ui = await mount(disenoConTexto);
+  try {
+    await ui.press('AGREGAR PERSONA'); await ui.atras();
+    assert.equal(ui.alerts.length, 0);
+    assert.ok(ui.labels().includes('AGREGAR PERSONA'));
+  } finally {await ui.close();}
+});
+
+test('cerrar la pantalla guarda lo último tipeado y «Empezar de nuevo» borra el borrador', async () => {
+  const ui = await mount(disenoConTexto);
+  await ui.press('AGREGAR PERSONA'); await ui.identify();
+  await escribir(ui, 'Ocupación', 'Docente');
+  await ui.close();
+  const borradores = ui.runtime.load('./becasBorrador');
+  assert.equal((await borradores.leerBorradorBecas(1)).valores['pg-1'], 'Docente');
+  const otra = await mount(disenoConTexto, {runtime: ui.runtime});
+  try {
+    await otra.press('AGREGAR PERSONA'); await responder(otra, 'Empezar de nuevo');
+    assert.equal(await borradores.leerBorradorBecas(1), null);
+    await otra.identify();
+    assert.ok(!ocupacion(otra));
+  } finally {await otra.close();}
+});
+
+test('si el formulario cambió de versión se recupera la persona pero no las respuestas', async () => {
+  const ui = await mount(disenoConTexto);
+  await ui.press('AGREGAR PERSONA'); await ui.identify();
+  await escribir(ui, 'Ocupación', 'Docente');
+  await ui.close();
+  const otra = await mount(disenoConTexto, {runtime: ui.runtime, version: 4});
+  try {
+    await otra.press('AGREGAR PERSONA'); await responder(otra, 'Continuar');
+    assert.ok(!ocupacion(otra));
+    assert.ok(otra.alerts.some(aviso => /El formulario cambió/.test(aviso.message || '')));
+    await otra.press('SIGUIENTE'); await otra.press('CONFIRMAR CASO');
+    assert.equal(otra.submitted().datos_identificacion.dni, '30123456');
+    assert.equal(otra.submitted().version_capturada, 4);
+  } finally {await otra.close();}
 });

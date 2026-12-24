@@ -598,8 +598,17 @@ instalación en el dispositivo.
   aceptada no se repite por tener un adjunto pendiente.
 - La app solicita almacenamiento persistente, pero el navegador decide si lo concede.
   Borrar los datos del sitio puede eliminar capturas todavía no sincronizadas.
-  Solo una captura guardada entra en la cola; un formulario abierto sin guardar
-  no sobrevive al cierre.
+  Solo una captura guardada entra en la cola. Una persona a medio cargar en Becas (desde
+  1.6.3) queda como borrador en el teléfono, por usuario y relevamiento, durante 48 h: se
+  borra al enviarla o al cerrar sesión. En la web el borrador no conserva las fotos y
+  archivos elegidos, solo las firmas.
+- Desde 1.6.3, cuando el servidor confirma un envío de Becas o Dispositivos se borran del
+  teléfono sus respuestas, datos personales y archivos; quedan los identificadores. En Becas
+  el DNI y el nombre se conservan hasta que la lista del servidor trae el caso, para
+  detectar repetidos sin conexión. Lo pendiente, con error o descartado no se toca. Al abrir
+  la versión nueva se limpia también lo que dejaron las anteriores.
+- Cada subida de archivos tiene un tiempo máximo según su peso (90 s más 20 s por MB, hasta
+  4 minutos). Al vencer, ese envío queda para reintentar y la cola sigue con los demás.
 - Las actualizaciones esperan al cierre de las ventanas; no recargan una captura
   en curso. El navegador puede suspender una PWA cerrada: hay que reabrirla para
   asegurar el envío de pendientes.

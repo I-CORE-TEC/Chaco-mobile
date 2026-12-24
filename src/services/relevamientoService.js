@@ -15,6 +15,7 @@ import { becasRequest, becasUploadFile, getBecasToken, getStoredBecasUser } from
 import { ahoraCorregido } from './reloj';
 import { isDateTimeActive } from '../utils/dates';
 import { crearTablasAvisos } from './avisos';
+import { timeoutDelArchivo } from './tiempoEnvio';
 import { CODIGOS_REQUIEREN_ATENCION, GRACE_EXPIRED, INVALID_SUBMISSION, REJECTED_ATTACHMENTS, isGraceExpired, validateAttachmentMetadata } from './formularioSync';
 
 const LOCAL_RELEVAMIENTOS_KEY = 'field_relevamientos_records';
@@ -44,6 +45,7 @@ const PAUSED_RETRY_MS = 5 * 60 * 1000;
 // El alta entra hasta `fecha_hasta` + 24 h. Mientras dure, una carga que no pudo
 // enviarse por falla del servidor o de la red no pasa a FAILED_PERMANENT.
 const GRACE_MS = 24 * 60 * 60 * 1000;
+const CONFIRMADAS_DEPURADAS_FLAG_KEY = 'cargas_confirmadas_depuradas_v1';
 const UUID_REGENERADO_FLAG_KEY = 'client_uuid_baja_entropia_regenerado_v1';
 const ESTADOS_RELEVAMIENTO = ['ASIGNADO', 'EN_CURSO', 'FINALIZANDO', 'FINALIZADO', 'EN_REVISION', 'TERMINADO'];
 
@@ -191,7 +193,12 @@ const mapDjangoRelevamientoDetail = (row = {}) => {
 
 const getSqliteDb = async () => {
   if (!sqliteDbPromise) {
-    sqliteDbPromise = openSqliteSerialized(SQLite.openDatabaseAsync, SQLITE_DB_NAME).then(serializeSqliteAccess);
+    // Una apertura fallida no se guarda: el próximo uso vuelve a intentar.
+    sqliteDbPromise = openSqliteSerialized(SQLite.openDatabaseAsync, SQLITE_DB_NAME).then(serializeSqliteAccess)
+      .catch((error) => {
+        sqliteDbPromise = null;
+        throw error;
+      });
   }
   return sqliteDbPromise;
 };
@@ -438,6 +445,61 @@ export const regenerarUuidsMigradosNuncaEnviados = async (db) => {
   return pendientes.length;
 };
 
+// ---- Cargas ya confirmadas por el servidor ----
+// Del caso enviado queda solo lo que identifica la carga (ids, uuid, resultado de sus adjuntos).
+// La identidad mínima se conserva en la fila local para detectar un DNI repetido sin conexión, y
+// se borra cuando la lista del servidor ya trae ese caso (`olvidarIdentidadesConfirmadas`).
+const CAMPOS_DE_UNA_CONFIRMADA = ['backend', 'relevamiento_id', 'relevamientoId', '_owner_user_id', 'client_uuid',
+  'client_uid', 'uuid_regenerado', 'remote_formulario_id', 'sincronizado_tarde', 'uploaded_attachment_keys', 'attachment_results',
+  'version_capturada', 'capturado_en', 'created_at'];
+
+const payloadConfirmado = (payload = {}, { conIdentidad = false } = {}) => {
+  const minimo = Object.fromEntries(CAMPOS_DE_UNA_CONFIRMADA.filter((campo) => payload[campo] !== undefined)
+    .map((campo) => [campo, payload[campo]]));
+  const { dni, nombre, apellido } = payload.datos_identificacion || {};
+  return conIdentidad && dni ? { ...minimo, datos_identificacion: { dni, nombre, apellido } } : minimo;
+};
+
+// Dentro de una transacción. Devuelve el payload completo, para borrar después sus archivos.
+const minimizarConfirmada = async (tx, localId) => {
+  const fila = await tx.getFirstAsync(`SELECT payload_json FROM ${SQLITE_OUTBOX_TABLE} WHERE local_id = ?`, localId);
+  const payload = safeParse(fila?.payload_json, null);
+  if (!payload || payload.backend !== 'django_becas') return null;
+  const stamp = nowIso();
+  await tx.runAsync(`UPDATE ${SQLITE_OUTBOX_TABLE} SET payload_json = ?, updated_at = ? WHERE local_id = ?`,
+    JSON.stringify(payloadConfirmado(payload)), stamp, localId);
+  await tx.runAsync(
+    `UPDATE ${SQLITE_LOCAL_TABLE} SET payload_json = ?, observaciones = '', latitud = '', longitud = '', updated_at = ?
+     WHERE local_id = ?`,
+    JSON.stringify(payloadConfirmado(payload, { conIdentidad: true })), stamp, localId);
+  return payload;
+};
+
+const borrarArchivosEnviados = async (payload) => {
+  if (Platform.OS === 'web' || typeof FileSystem.deleteAsync !== 'function') return;
+  for (const { uri } of payload?.adjuntos_formulario || []) {
+    try {
+      if (isPersistentUri(uri)) await FileSystem.deleteAsync(uri, { idempotent: true });
+    } catch {
+      // Un archivo que no se pudo borrar no invalida el envío ya confirmado.
+    }
+  }
+};
+
+// Una sola vez: las versiones anteriores dejaban completas las cargas ya enviadas. De a una fila,
+// porque en la web cada una puede traer varios MB de fotos.
+const depurarConfirmadasAnteriores = async (db) => {
+  if (await getMetaValue(db, CONFIRMADAS_DEPURADAS_FLAG_KEY)) return;
+  const filas = await db.getAllAsync(
+    `SELECT local_id FROM ${SQLITE_OUTBOX_TABLE} WHERE type = 'insert_relevamiento' AND status = 'SYNCED'`);
+  for (const { local_id: localId } of filas) {
+    let payload = null;
+    await runSqliteTx(db, async (tx) => { payload = await minimizarConfirmada(tx, localId); });
+    await borrarArchivosEnviados(payload);
+  }
+  await setMetaValue(db, CONFIRMADAS_DEPURADAS_FLAG_KEY, '1');
+};
+
 const ensureSqliteReady = async () => {
   if (sqliteInitPromise) {
     await sqliteInitPromise;
@@ -449,6 +511,7 @@ const ensureSqliteReady = async () => {
     await db.execAsync(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = FULL;
+      PRAGMA secure_delete = ON;
       CREATE TABLE IF NOT EXISTS ${SQLITE_META_TABLE} (
         key TEXT PRIMARY KEY NOT NULL,
         value TEXT,
@@ -507,7 +570,17 @@ const ensureSqliteReady = async () => {
       console.warn('[SYNC][UUID_REGENERADO][ERROR]', error?.message);
     }
     await recoverStaleInFlightOperations(db);
-  })();
+    try {
+      await depurarConfirmadasAnteriores(db);
+    } catch (error) {
+      // Sin flag, se reintenta en el próximo arranque; no debe impedir abrir la cola.
+      console.warn('[SYNC][DEPURAR_CONFIRMADAS][ERROR]', error?.message);
+    }
+  })().catch((error) => {
+    // Un fallo al abrir la base no queda guardado: el próximo uso vuelve a intentar.
+    sqliteInitPromise = null;
+    throw error;
+  });
 
   await sqliteInitPromise;
 };
@@ -932,11 +1005,35 @@ const upsertCachedRemoteRecord = async (record = {}) => {
 const updateCachedRemoteFormularios = async (relevamientoId, formularios = []) => {
   const cached = await readCachedRemoteRecord(relevamientoId);
   if (!cached?.payload) return null;
-  return upsertCachedRemoteRecord({
+  const guardado = await upsertCachedRemoteRecord({
     ...cached.payload,
     cached_formularios: formularios,
     cached_formularios_at: nowIso(),
   });
+  if (guardado) await olvidarIdentidadesConfirmadas(relevamientoId, formularios);
+  return guardado;
+};
+
+// La lista del servidor (en caché) ya trae el caso con su DNI: la copia local no hace falta.
+const olvidarIdentidadesConfirmadas = async (relevamientoId, formularios = []) => {
+  const conDni = formularios.filter((item) => item?.ciudadano_dni || item?.datos_identificacion?.dni);
+  if (!conDni.length) return;
+  const db = await getSqliteDb();
+  const ownerId = await getCurrentOwnerId();
+  const filas = await db.getAllAsync(
+    `SELECT l.local_id, l.remote_id, l.client_uuid, l.payload_json
+     FROM ${SQLITE_LOCAL_TABLE} l JOIN ${SQLITE_OUTBOX_TABLE} o ON o.local_id = l.local_id
+     WHERE o.type = 'insert_relevamiento' AND o.status = 'SYNCED'
+       AND json_extract(l.payload_json, '$.datos_identificacion') IS NOT NULL`);
+  for (const fila of filas) {
+    const payload = safeParse(fila.payload_json, {});
+    if (!belongsToOwner({ payload }, ownerId) || String(payload.relevamiento_id ?? payload.relevamientoId) !== String(relevamientoId)) continue;
+    const enElServidor = conDni.some((item) => (fila.client_uuid && fila.client_uuid === normalizeUuid(item.client_uuid))
+      || (fila.remote_id && String(fila.remote_id) === String(item.id)));
+    if (!enElServidor) continue;
+    await db.runAsync(`UPDATE ${SQLITE_LOCAL_TABLE} SET payload_json = ?, updated_at = ? WHERE local_id = ? AND synced = 1`,
+      JSON.stringify(payloadConfirmado(payload)), nowIso(), fila.local_id);
+  }
 };
 
 const getLocalBecasFormularios = async (relevamientoId) => {
@@ -1181,6 +1278,7 @@ const syncRemoteBecasFormulario = async (operation) => {
         fileUri: attachment.uri,
         fileName: attachment.fileName,
         mimeType: attachment.mimeType,
+        timeoutMs: timeoutDelArchivo(attachment),
         fields: attachment.clave
           ? { clave: attachment.clave, ...(attachment.fila ? { fila: attachment.fila } : {}) }
           : { [relationField]: attachment.field_id },
@@ -1207,6 +1305,8 @@ const syncRemoteBecasFormulario = async (operation) => {
     }
     payload = { ...payload, uploaded_attachment_keys: [...uploadedKeys], attachment_results: attachmentResults };
     await updateOutboxPayload(operation.local_id, payload);
+    // Si venció el tiempo, con esta señal los demás archivos también: quedan para el próximo intento.
+    if (transientError?.cause?.timeout) break;
   }
   if (transientError) throw transientError;
   const rejected = Object.values(attachmentResults).filter((item) => item.status === 'REJECTED');
@@ -1291,9 +1391,11 @@ const hasPendingFormularioOperations = async (relevamientoId) => {
      WHERE type = 'insert_relevamiento'
        AND status IN ('PENDING', 'IN_FLIGHT', 'FAILED_PERMANENT')`
   );
+  // En un teléfono compartido, lo pendiente de otro usuario no frena el cierre: no sale con esta sesión.
+  const ownerId = await getCurrentOwnerId();
   return rows.some((row) => {
     const payload = safeParse(row.payload_json, {});
-    return String(payload?.relevamiento_id || payload?.relevamientoId || '') === String(relevamientoId);
+    return belongsToOwner({ payload }, ownerId) && String(payload?.relevamiento_id || payload?.relevamientoId || '') === String(relevamientoId);
   });
 };
 
@@ -1306,8 +1408,10 @@ const hasBlockingStartOperation = async (relevamientoId) => {
      WHERE type = 'iniciar_relevamiento'
        AND status IN ('PENDING', 'IN_FLIGHT', 'FAILED_PERMANENT')
        AND json_extract(payload_json, '$.relevamiento_id') = ?
+       AND CAST(json_extract(payload_json, '$._owner_user_id') AS TEXT) = ?
      LIMIT 1`,
-    Number(relevamientoId) || String(relevamientoId)
+    Number(relevamientoId) || String(relevamientoId),
+    await getCurrentOwnerId()
   );
   return !!row;
 };
@@ -1468,9 +1572,10 @@ const markOutboxOperationInFlight = async (localId) => {
   return Number(result?.changes || 0) > 0;
 };
 
-const markOperationSyncedAtomic = async (localId, remoteRow) => {
+const markOperationSyncedAtomic = async (localId, remoteRow, { esAlta = false } = {}) => {
   await ensureSqliteReady();
   const db = await getSqliteDb();
+  let enviado = null;
   await runSqliteTx(db, async (tx) => {
     const stamp = nowIso();
     await tx.runAsync(
@@ -1509,7 +1614,9 @@ const markOperationSyncedAtomic = async (localId, remoteRow) => {
       stamp,
       localId
     );
+    if (esAlta) enviado = await minimizarConfirmada(tx, localId);
   });
+  await borrarArchivosEnviados(enviado);
 };
 
 const markOperationRetryAtomic = async (localId, {
@@ -1830,7 +1937,7 @@ const relevamientoService = {
           },
         });
         const remoteRow = await syncSingleOperation(operation);
-        await markOperationSyncedAtomic(operation.local_id, remoteRow);
+        await markOperationSyncedAtomic(operation.local_id, remoteRow, { esAlta: operation.type === 'insert_relevamiento' });
         synced += 1;
       } catch (error) {
         const status = Number(error?.statusCode || error?.status || 0);
