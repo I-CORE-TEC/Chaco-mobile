@@ -605,7 +605,8 @@ instalación en el dispositivo.
 - Desde 1.6.3, cuando el servidor confirma un envío de Becas o Dispositivos se borran del
   teléfono sus respuestas, datos personales y archivos; quedan los identificadores. En Becas
   el DNI y el nombre se conservan hasta que la lista del servidor trae el caso, para
-  detectar repetidos sin conexión. Lo pendiente, con error o descartado no se toca. Al abrir
+  detectar repetidos sin conexión. Desde 1.6.5 volver a leer el detalle conserva esa lista
+  guardada: antes, al volver de «Agregar persona», los casos quedaban sin nombre ni DNI. Lo pendiente, con error o descartado no se toca. Al abrir
   la versión nueva se limpia también lo que dejaron las anteriores.
 - Cada subida de archivos tiene un tiempo máximo según su peso (90 s más 20 s por MB, hasta
   4 minutos). Al vencer, ese envío queda para reintentar y la cola sigue con los demás.

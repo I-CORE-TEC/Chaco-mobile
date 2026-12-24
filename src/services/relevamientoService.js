@@ -2592,6 +2592,13 @@ const relevamientoService = {
         cache_detail_ready: true,
       };
       await guardarCatalogoDescargado(detail);
+      // El detalle no trae las personas ya cargadas: se conserva la última lista guardada, que es
+      // la que se muestra al volver del formulario y la que avisa un DNI repetido sin señal.
+      const guardado = (await readCachedRemoteRecord(id))?.payload;
+      if (guardado?.cached_formularios) {
+        detail.cached_formularios = guardado.cached_formularios;
+        detail.cached_formularios_at = guardado.cached_formularios_at;
+      }
       await upsertCachedRemoteRecord(detail);
       return { success: true, detail };
     } catch (djangoError) {

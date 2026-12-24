@@ -64,6 +64,24 @@ test('Becas: al confirmarse se borran respuestas, contacto, ubicación y fotos; 
   assert.equal((await r.service.evaluarDniDuplicado(1, '12345678')).bloquear, true);
 });
 
+test('Becas: volver a leer el detalle no borra la lista guardada de personas', async () => {
+  const r = await setup('web');
+  insertar(r, 'c1', carga());
+  const lista = [{id: 99, client_uuid: UUID, ciudadano_dni: '12345678', ciudadano_nombre: 'Ana', ciudadano_apellido: 'Perez', estado: 'ENVIADO'}];
+  r.setFetch(async (url, options) => {
+    if (options?.method === 'POST') return response(201, {id: 99});
+    return response(200, url.endsWith('/formularios/') ? lista : {id: 1, estado: 'EN_CURSO', definicion_formulario: {version: 1, items: []}});
+  });
+  await r.service.syncPendingOperations();
+  await r.service.getRelevamientoDetail(1);
+  await r.service.getBecasFormularios(1);
+  assert.ok((await r.service.getRelevamientoDetail(1)).success); // abrir «Agregar persona»
+  const {records} = await r.service.getBecasFormularios(1, {refreshFromRemote: false}); // volver a la lista
+  assert.equal(records.map(item => `${item.ciudadano_dni} ${item.ciudadano_apellido}`).join(), '12345678 Perez');
+  r.setOnline(false);
+  assert.equal((await r.service.evaluarDniDuplicado(1, '12345678')).bloquear, true);
+});
+
 test('Becas: lo que no se confirmó no se toca', async () => {
   const r = await setup('web');
   insertar(r, 'c1', carga({adjuntos_formulario: [adjunto('foto')]}));
