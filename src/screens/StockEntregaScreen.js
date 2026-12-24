@@ -51,7 +51,7 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
 
   // Tras un resultado incierto el formulario queda congelado: solo «Reintentar» (mismo cuerpo) y «Salir».
   const enviando = enviandoPedido || congelado;
-  const datos = { dni, cantidades, insumos, pideSexo, sexo, pideNombre, nombre, apellido };
+  const datos = { dni, cantidades, insumos, rechazos, pideSexo, sexo, pideNombre, nombre, apellido };
   const erroresCliente = intentado ? validarEntrega(datos) : {};
   const erroresDe = (campo) => [...(erroresCliente[campo] ? [erroresCliente[campo]] : []), ...(erroresServidor[campo] || [])];
   const erroresCantidad = { ...(erroresCliente.cantidades || {}) };

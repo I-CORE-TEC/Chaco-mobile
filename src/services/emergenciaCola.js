@@ -758,6 +758,7 @@ export const syncPendientes = async () => {
     let synced = 0;
     let failed = 0;
     const errors = [];
+    const yaTenianCaso = [];
     const ahora = Date.now();
     for (const pendiente of queue) {
       // El backoff antes que la sesión: los que esperan no leen el storage.
@@ -778,6 +779,7 @@ export const syncPendientes = async () => {
         await cerrarOperacion(operation.op_id, { status: 'DONE', resultado: resultado && typeof resultado === 'object' ? resultado : null });
         await borrarFotos(operation.fotos);
         synced += 1;
+        if (resultado?.ya_tenia_caso === true) yaTenianCaso.push(resultado.numero || '');
       } catch (error) {
         failed += 1;
         if (error?.code === ERROR_ARCHIVO_LOCAL_FALTANTE) {
@@ -794,7 +796,7 @@ export const syncPendientes = async () => {
         if (error?.network === true || error?.timeout === true) break;
       }
     }
-    return { synced, failed, errors };
+    return { synced, failed, errors, yaTenianCaso };
   })();
   try {
     return await syncInFlightPromise;

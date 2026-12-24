@@ -327,7 +327,8 @@ hay notificaciones). Con uno solo entra directo. De ahí:
 - **Con un caso abierto** (desde 1.6.0, §13.10.1): si `buscar` trae `caso_abierto`, la misma pantalla muestra cuál
   es y ofrece «Ingresar con este caso» (`puede_ingresar_con_caso`) y «Avisar a la mesa»
   (`puede_avisar_a_la_mesa`), con confirmación y sin Formulario 1: manda solo el DNI. `puede_ingresar_igual` no se
-  mira en este caso. Si el resultado queda incierto no se reintenta: se busca de nuevo. Necesita un back con
+  mira en este caso. Si al ingresar ya no hay camas (400 `plazas`), queda ofrecido «Avisar a la mesa» (desde 1.6.2).
+  Si el resultado queda incierto no se reintenta: se busca de nuevo. Necesita un back con
   `ingresar-con-caso/` y `avisar-con-caso/` (Cambio 658).
 - **Derivación** (`EmergenciaDerivacionScreen`, §13.3 y §13.4): caso, prioridad, responsable,
   camas pedidas, vencimiento (una vencida se puede aceptar igual), la familia y sus necesidades.

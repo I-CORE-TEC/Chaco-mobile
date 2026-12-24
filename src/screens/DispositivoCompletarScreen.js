@@ -304,7 +304,7 @@ export default function DispositivoCompletarScreen({ inspeccionId, onTerminar, o
     const faltan = calcularFaltantes();
     setVerFaltantes(true);
     if (faltan.length) {
-      showToast({ type: 'warning', message: `Faltan ${faltan.length} dato${faltan.length === 1 ? '' : 's'} para poder enviar.` });
+      showToast({ type: 'warning', message: `Falta${faltan.length === 1 ? '' : 'n'} ${faltan.length} dato${faltan.length === 1 ? '' : 's'} para poder enviar.` });
       return;
     }
     setEnviando(true);
