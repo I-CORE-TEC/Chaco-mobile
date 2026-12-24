@@ -610,7 +610,10 @@ instalación en el dispositivo.
 - Cada subida de archivos tiene un tiempo máximo según su peso (90 s más 20 s por MB, hasta
   4 minutos). Al vencer, ese envío queda para reintentar y la cola sigue con los demás.
 - Las actualizaciones esperan al cierre de las ventanas; no recargan una captura
-  en curso. El navegador puede suspender una PWA cerrada: hay que reabrirla para
+  en curso. Desde 1.6.4, si la única ventana abierta ya cargó la versión nueva, esta se
+  activa sin esperar (tampoco recarga). El service worker solo guarda como página offline
+  la que pide archivos de su propia versión: antes, recargar sin red después de una
+  actualización podía dejar la app en blanco. El navegador puede suspender una PWA cerrada: hay que reabrirla para
   asegurar el envío de pendientes.
 - El APK y la PWA tienen almacenamiento independiente. Sincronizar el APK antes
   de cambiar de distribución; instalar la PWA no migra los datos del APK.
