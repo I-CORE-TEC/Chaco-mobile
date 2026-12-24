@@ -38,7 +38,7 @@ import { getMapa, normalizarMapa } from '../services/plazasApi';
 import {
   descartar, getBorradorEnCurso, getLocalidadesGuardadas, getPendingCount, getResumenPendientes, reintentar, syncPendientes,
 } from '../services/emergenciaCola';
-import { avisoDeSalida } from '../utils/emergencia';
+import { avisoDeSalida, textoYaTeniaCaso } from '../utils/emergencia';
 import { depurarBorradoresFicha } from '../services/emergenciaLimpieza';
 
 // Entradas de la barra inferior de Emergencia. Los accesos de cada perfil (ingreso, llegadas, kits) siguen
@@ -187,6 +187,7 @@ export default function EmergenciaApp({ onCambiarModulo }) {
 
   const avisarEnviados = (resultado) => {
     if (resultado?.synced > 0 && montado.current) setEnviadosTick((tick) => tick + 1);
+    if (resultado?.yaTenianCaso?.length && montado.current) showToast({ type: 'info', message: textoYaTeniaCaso(resultado.yaTenianCaso) });
   };
 
   const sincronizarDeFondo = () => {
@@ -243,7 +244,7 @@ export default function EmergenciaApp({ onCambiarModulo }) {
         avisarEnviados(result);
         if (result?.offline) showToast({ type: 'warning', message: 'Sin conexión. Se envía solo cuando vuelva.' });
         else if (result?.failed > 0) showToast({ type: 'warning', message: `No se pudo enviar ${result.failed}. Mirá «Mis envíos».` });
-        else if (result?.synced > 0) showToast({ type: 'success', message: `Se enviaron ${result.synced}.` });
+        else if (result?.synced > 0 && !result.yaTenianCaso?.length) showToast({ type: 'success', message: `Se enviaron ${result.synced}.` });
       } else if (VISTAS_M1.includes(pantalla.vista)) {
         showToast({ type: 'info', message: 'No había nada para enviar.' });
       }

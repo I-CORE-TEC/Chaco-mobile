@@ -228,6 +228,21 @@ test('validación en el teléfono: DNI, cantidades, origen, destino y ajuste', a
   assert.ok(s.validarAjuste({...ajuste, item_id: null}).item_id);
 });
 
+test('validación en el teléfono: entregar o traspasar más que el saldo se frena; el rechazo del back manda sobre lo leído al abrir', async () => {
+  const {s} = await preparar();
+  const insumos = [{item_id: 12, unidad: 'unidad', saldo: 5}];
+  const base = {dni: '30111222', insumos, destino: {}};
+  for (const validar of [s.validarEntrega, s.validarTraspaso]) {
+    assert.equal(s.hayErrores(validar({...base, cantidades: {12: '5'}})), false, 'todo el saldo vale');
+    const pasado = validar({...base, cantidades: {12: '6'}});
+    assert.equal(pasado.cantidades[12], 'No alcanza: hay 5 · unidad.');
+    assert.equal(pasado.lineas, undefined, 'no dice además que falta cargar una cantidad');
+    assert.equal(validar({...base, cantidades: {12: '3'}, rechazos: {12: {cantidad: 2}}}).cantidades[12], 'No alcanza: hay 2 · unidad.');
+    assert.equal(s.hayErrores(validar({...base, cantidades: {12: '6'}, rechazos: {12: {cantidad: 9}}})), false);
+  }
+  assert.equal(s.hayErrores(s.validarIngreso({...base, cantidades: {12: '600'}, origen: 'OTRO', origen_detalle: 'x'})), false, 'lo que entra no tiene tope');
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Pantallas
 // ---------------------------------------------------------------------------------------------------------------------
