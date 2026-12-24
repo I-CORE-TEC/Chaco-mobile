@@ -130,11 +130,13 @@ test('cached detail uses constructor order and keeps its immutable version when 
   });
   r.sql.prepare("UPDATE local_relevamientos SET payload_json=? WHERE local_id='remote_django_becas_1'")
     .run(JSON.stringify({...detail, definicion_formulario: {...d, version: 4, items: []}}));
+  const fila = () => r.sql.prepare('SELECT * FROM outbox_relevamientos WHERE local_id=?').get(localId);
+  const encolada = JSON.parse(fila().payload_json);
+  assert.equal(encolada.definicion_formulario.version, 3);
+  assert.equal(encolada.definicion_formulario.items[0].items[0].clave, 'rn-2');
   await r.service.syncPendingOperations();
-  const row = r.sql.prepare('SELECT * FROM outbox_relevamientos WHERE local_id=?').get(localId);
-  assert.equal(row.status, 'SYNCED');
-  assert.equal(JSON.parse(row.payload_json).definicion_formulario.version, 3);
-  assert.equal(JSON.parse(row.payload_json).definicion_formulario.items[0].items[0].clave, 'rn-2');
+  assert.equal(fila().status, 'SYNCED');
+  assert.equal(JSON.parse(fila().payload_json).version_capturada, 3);
 });
 
 test('own-field attachment is persisted offline and uploaded with its stable key', async () => {

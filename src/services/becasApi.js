@@ -369,9 +369,10 @@ export const uploadMultipart = async (path, { method = 'POST', fields = {}, file
 // Sube un archivo real (multipart) a un endpoint de la API de Becas — a diferencia
 // de becasRequest, no serializa el body a JSON. Es un uploadMultipart de un solo archivo.
 // async: con argumentos inválidos (p. ej. null) rechaza en vez de tirar sincrónico.
-export const becasUploadFile = async (path, { fileUri, fileField = 'archivo', fileName, mimeType = 'image/jpeg', fields = {} } = {}) => (
+export const becasUploadFile = async (path, { fileUri, fileField = 'archivo', fileName, mimeType = 'image/jpeg', fields = {}, timeoutMs = null } = {}) => (
   uploadMultipart(path, {
     fields,
+    timeoutMs,
     files: [{ campo: fileField, uri: fileUri, nombre: fileName || 'archivo.jpg', tipo: mimeType }],
   })
 );
