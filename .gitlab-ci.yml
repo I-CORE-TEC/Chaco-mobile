@@ -3,24 +3,38 @@ stages:
 
 build:
   stage: build
-  image: docker:latest
+  image:
+    name: moby/buildkit:v0.28.0-rootless
+    entrypoint: [""]
   variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_DRIVER: overlay2
-    DOCKER_TLS_CERTDIR: ""
-    IMAGE_BASE: $ONPREM_REGISTRY/$CI_PROJECT_NAMESPACE/$CI_PROJECT_NAME/$CI_COMMIT_REF_NAME
-  services:
-    - name: docker:dind
-      alias: docker
-      command: ["--tls=false"]
+    # Un repositorio por entorno: <registry>/<grupo>/<proyecto>/<rama>:latest
+    IMAGE_NAME: $ONPREM_REGISTRY/$CI_PROJECT_PATH/$CI_COMMIT_REF_SLUG
+    # Necesario para BuildKit rootless dentro de un pod sin privilegios
+    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+  interruptible: true
   before_script:
-    - docker login -u ${ONPREM_ACCOUNT} -p ${ONPREM_PASSWORD} ${ONPREM_REGISTRY}
+    - mkdir -p ~/.docker
+    - |
+      AUTH=$(printf '%s:%s' "$ONPREM_ACCOUNT" "$ONPREM_PASSWORD" | base64 | tr -d '\n')
+      echo "{\"auths\":{\"$ONPREM_REGISTRY\":{\"auth\":\"$AUTH\"}}}" > ~/.docker/config.json
   script:
-    - DOCKER_BUILDKIT=1 docker build -t ${IMAGE_BASE}:latest .
-    - docker push ${IMAGE_BASE}:latest
+    # Imagen que se despliega: latest. Caché de build: buildcache (mismo repositorio)
+    - echo "Publicando $IMAGE_NAME:latest"
+    - >
+      buildctl-daemonless.sh build
+      --frontend dockerfile.v0
+      --local context=.
+      --local dockerfile=.
+      --opt platform=linux/amd64
+      --opt "label:org.opencontainers.image.source=$CI_PROJECT_URL"
+      --opt "label:org.opencontainers.image.revision=$CI_COMMIT_SHA"
+      --opt "label:org.opencontainers.image.ref.name=$CI_COMMIT_REF_NAME"
+      --import-cache "type=registry,ref=$IMAGE_NAME:buildcache"
+      --import-cache "type=registry,ref=$ONPREM_REGISTRY/$CI_PROJECT_PATH/main:buildcache"
+      --export-cache "type=registry,ref=$IMAGE_NAME:buildcache,mode=max"
+      --output "type=image,name=$IMAGE_NAME:latest,push=true"
   rules:
-    - if: '$CI_COMMIT_REF_NAME == "test" || $CI_COMMIT_REF_NAME == "main"'
-      when: always
+    - if: $CI_COMMIT_BRANCH =~ /^(test|main)$/
 
 default:
   tags:
