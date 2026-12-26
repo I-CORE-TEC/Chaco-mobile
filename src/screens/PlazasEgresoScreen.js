@@ -12,7 +12,7 @@ import {
   TEXTO_EGRESO_CON_FORMULARIO, TEXTO_SIN_RED, clasificarErrorPlaza, egresarEstadia, getFormularioEgreso, getMotivosEgreso,
   intentarAccion, validarEgreso,
 } from '../services/plazasAccionesApi';
-import { firmaADataUrl, formularioDeEgreso, respuestasDeEgreso } from '../services/plazasIngresoApi';
+import { firmaADataUrl, formularioDeEgreso, respuestasDeEgreso, textoArchivosOmitidos } from '../services/plazasIngresoApi';
 import { evaluarDiseno, problemasDeLaCarga } from '../services/definicionFormulario';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes, radii } from '../theme';
@@ -264,6 +264,11 @@ export default function PlazasEgresoScreen({ estadia = null, plaza = null, onLis
         {mensajes(errorDe('non_field_errors'), 'nf')}
       </View>
 
+      {!bloqueadoPorArchivo && textoArchivosOmitidos(formulario?.archivosOmitidos) ? (
+        <View style={tarjeta}>
+          <Text style={ayuda}>{textoArchivosOmitidos(formulario.archivosOmitidos)}</Text>
+        </View>
+      ) : null}
       {bloqueadoPorArchivo ? (
         <View style={tarjeta}>
           <Text accessibilityRole="alert" style={[styles.error, { color: theme.colors.danger, fontFamily: typography.semibold }]}>{TEXTO_EGRESO_CON_FORMULARIO}</Text>

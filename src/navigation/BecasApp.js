@@ -16,6 +16,7 @@ import RelevamientosScreen from '../screens/RelevamientosScreen';
 import RelevamientoDetailScreen from '../screens/RelevamientoDetailScreen';
 import CuentaScreen from '../screens/CuentaScreen';
 import relevamientoService from '../services/relevamientoService';
+import { hayBorradoresBecas } from '../services/becasBorrador';
 import { resumenSyncManual } from '../utils/syncManual';
 
 const NEW_RELEVAMIENTO_STATES = ['ASIGNADO'];
@@ -125,8 +126,49 @@ export default function BecasApp({ onCambiarModulo }) {
     setActiveTab(tab);
   };
 
-  // Atrás de Android y del navegador: desde Cuenta o Relevamientos vuelve a Inicio; con el detalle abierto no cambia.
-  useBotonAtras({ activo: activeTab !== 'Inicio' && !selectedRelevamientoId, alAtras: () => handleTabPress('Inicio') });
+  const cerrarDetalle = () => {
+    setSelectedRelevamientoId(null);
+    refreshNewRelevamientosCount();
+  };
+
+  // Atrás de Android y del navegador: con un relevamiento abierto decide su pantalla (del formulario al
+  // detalle y del detalle a la lista); desde Cuenta o Relevamientos vuelve a Inicio.
+  const atrasDelDetalle = useRef(null);
+  useBotonAtras({
+    activo: !!selectedRelevamientoId || activeTab !== 'Inicio',
+    alAtras: () => {
+      if (!selectedRelevamientoId) handleTabPress('Inicio');
+      else if (atrasDelDetalle.current) atrasDelDetalle.current();
+      else cerrarDetalle();
+    },
+  });
+
+  const cerrarSesion = () => {
+    setAvisosVisible(false);
+    logout();
+    setActiveTab('Inicio');
+    setSelectedRelevamientoId(null);
+  };
+
+  const confirmarCierreDeSesion = async () => {
+    const [pendientes, borrador] = await Promise.all([
+      relevamientoService.getPendingCount().catch(() => 0),
+      hayBorradoresBecas(),
+    ]);
+    if (!pendientes && !borrador) {
+      cerrarSesion();
+      return;
+    }
+    const avisosDeSalida = [
+      pendientes === 1 ? 'Tenés 1 envío sin sincronizar; queda en este teléfono y se envía cuando vuelvas a entrar con este usuario.' : null,
+      pendientes > 1 ? `Tenés ${pendientes} envíos sin sincronizar; quedan en este teléfono y se envían cuando vuelvas a entrar con este usuario.` : null,
+      borrador ? 'Hay una persona a medio cargar: ese borrador se borra al salir.' : null,
+    ].filter(Boolean);
+    Alert.alert('Cerrar sesión', avisosDeSalida.join('\n\n'), [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Salir', style: 'destructive', onPress: cerrarSesion },
+    ]);
+  };
 
   const renderScreen = () => {
     switch (activeTab) {
@@ -139,12 +181,7 @@ export default function BecasApp({ onCambiarModulo }) {
               setAvisosVisible(false);
               onCambiarModulo();
             })}
-            onLogout={() => {
-              setAvisosVisible(false);
-              logout();
-              setActiveTab('Inicio');
-              setSelectedRelevamientoId(null);
-            }}
+            onLogout={confirmarCierreDeSesion}
           />
         );
       case 'Relevamientos':
@@ -208,10 +245,8 @@ export default function BecasApp({ onCambiarModulo }) {
         {selectedRelevamientoId ? (
           <RelevamientoDetailScreen
             relevamientoId={selectedRelevamientoId}
-            onClose={() => {
-              setSelectedRelevamientoId(null);
-              refreshNewRelevamientosCount();
-            }}
+            onClose={cerrarDetalle}
+            atrasRef={atrasDelDetalle}
             syncStatus={syncStatus}
             syncPendingCount={syncPendingCount}
             onSyncPress={handleManualSync}

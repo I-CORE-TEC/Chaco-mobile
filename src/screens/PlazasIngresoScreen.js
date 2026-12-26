@@ -11,7 +11,7 @@ import { useToast } from '../context/ToastContext';
 import * as ImagePicker from '../services/imagePicker';
 import { TEXTO_SIN_RED, intentarAccion } from '../services/plazasAccionesApi';
 import {
-  SEXOS_INGRESO, bloqueoDePersona, buscarPersonaIngreso, datosDeDniEscaneado, formularioDeIngreso, getFormularioIngreso, ingresarPersona,
+  SEXOS_INGRESO, bloqueoDePersona, buscarPersonaIngreso, datosDeDniEscaneado, formularioDeIngreso, getFormularioIngreso, ingresarPersona, textoArchivosOmitidos,
   TEXTO_SIN_PERMISO_ALTA, normalizarBusquedaPersona, MENSAJE_DNI_INVALIDO, dniIngresadoValido, respuestasDeIngreso, validarPersonaNueva, vistaDePersona,
 } from '../services/plazasIngresoApi';
 import { evaluarDiseno, problemasDeLaCarga } from '../services/definicionFormulario';
@@ -410,6 +410,11 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
     </View>
   ) : (
     <>
+      {textoArchivosOmitidos(formulario.archivosOmitidos) ? (
+        <View style={tarjeta}>
+          <Text style={ayuda}>{textoArchivosOmitidos(formulario.archivosOmitidos)}</Text>
+        </View>
+      ) : null}
       {diseno ? diseno.grupos.map((grupo) => (
         <GrupoFormulario key={grupo.clave} group={grupo} renderCampo={renderCampo}
           valores={valores} onFilas={setValores}

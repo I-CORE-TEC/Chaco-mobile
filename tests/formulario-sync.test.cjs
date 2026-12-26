@@ -98,8 +98,8 @@ test('alta 400 se corrige conservando UUID, fecha, versión y adjuntos', async (
   r.setFetch(async () => response(400, {datos_identificacion: {dni: ['DNI imposible']}}));
   await r.service.syncPendingOperations(); assert.equal(row(r).last_error_code, 'ALTA_INVALIDA');
   assert.match(row(r).last_error, /datos_identificacion.dni: DNI imposible/);
-  let body; r.setFetch(async (url, options) => {
-    if (url.endsWith('/adjuntos/')) return response(201, {id: 1});
+  let body; let subidos = 0; r.setFetch(async (url, options) => {
+    if (url.endsWith('/adjuntos/')) {subidos++; return response(201, {id: 1});}
     body = JSON.parse(options.body); return response(201, {id: 99});
   });
   await r.service.correctFailedFormulario('case1', {datos_identificacion: {...original.datos_identificacion, dni: '87654321'},
@@ -107,7 +107,7 @@ test('alta 400 se corrige conservando UUID, fecha, versión y adjuntos', async (
   assert.equal(body.datos_identificacion.dni, '87654321'); assert.equal(body.client_uuid, original.client_uuid);
   assert.equal(body.capturado_en, original.capturado_en); assert.equal(body.version_capturada, 3);
   assert.equal(row(r).status, 'SYNCED');
-  assert.equal(JSON.parse(row(r).payload_json).adjuntos_formulario.length, 1);
+  assert.equal(subidos, 1);
   assert.equal(r.sql.prepare("SELECT count(*) AS n FROM local_relevamientos WHERE local_id='case1'").get().n, 1);
 });
 

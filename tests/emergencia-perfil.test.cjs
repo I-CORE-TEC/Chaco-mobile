@@ -344,6 +344,7 @@ async function montarAuth(modulos) {
   const auth = loadModule('src/context/AuthContext.js', {
     react: React, '../services/becasApi': r.api, '../services/sinModulo': sin, '../services/modulos': r.modulos,
     '../services/emergenciaPerfil': e, '../services/emergenciaLimpieza': r.load('./emergenciaLimpieza'),
+    '../services/becasBorrador': r.load('./becasBorrador'),
   });
   let actual;
   const Espia = () => { actual = auth.useAuth(); return null; };

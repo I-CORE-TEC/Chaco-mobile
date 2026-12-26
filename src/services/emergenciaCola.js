@@ -7,6 +7,7 @@ import { getBecasToken, getStoredBecasUser } from './becasApi';
 import { enviarCaso, esUuidEnUso, getLocalidades, getMisCasos, relevadoEnIso } from './emergenciaApi';
 import { openSqliteSerialized, serializeSqliteAccess } from './sqliteAccess';
 import { esSinModulo } from './sinModulo';
+import { ENVIO_TIMEOUT_MAX_MS, timeoutDelEnvio } from './tiempoEnvio';
 import { persistWebAttachment } from './webAttachments';
 import { liberarJpeg } from '../utils/jpeg';
 import {
@@ -35,9 +36,7 @@ export const INTENTOS_DEMORADO = 3;
 // El pedido se corta a un tiempo proporcional al multipart (una foto de 5 MB por una red mala tarda):
 // 90 s más 20 s por MB, hasta 4 minutos. Una IN_FLIGHT se da por abandonada (proceso muerto, otra
 // pestaña) recién después de ese tope, para no mandar dos veces a la vez el mismo envío.
-const ENVIO_TIMEOUT_BASE_MS = 90 * 1000;
-const ENVIO_TIMEOUT_POR_MB_MS = 20 * 1000;
-export const ENVIO_TIMEOUT_MAX_MS = 4 * 60 * 1000;
+export { ENVIO_TIMEOUT_MAX_MS, timeoutDelEnvio };
 const OUTBOX_IN_FLIGHT_TIMEOUT_MS = 5 * 60 * 1000;
 const PAUSED_RETRY_MS = 5 * 60 * 1000;
 const ESPERA_ENVIO_MS = 1500;
@@ -76,11 +75,6 @@ const exigirOwner = async () => {
   return ownerId;
 };
 export const calculateBackoffMs = (retryCount = 0) => Math.min(MAX_ESPERA_REINTENTO_MS, 2500 * (2 ** Math.max(0, retryCount)));
-
-export const timeoutDelEnvio = (bytes = 0) => {
-  const mb = Math.max(0, Number(bytes) || 0) / (1024 * 1024);
-  return Math.min(ENVIO_TIMEOUT_MAX_MS, Math.round(ENVIO_TIMEOUT_BASE_MS + ENVIO_TIMEOUT_POR_MB_MS * mb));
-};
 
 const getSqliteDb = async () => {
   if (!sqliteDbPromise) {
@@ -758,6 +752,7 @@ export const syncPendientes = async () => {
     let synced = 0;
     let failed = 0;
     const errors = [];
+    const yaTenianCaso = [];
     const ahora = Date.now();
     for (const pendiente of queue) {
       // El backoff antes que la sesión: los que esperan no leen el storage.
@@ -778,6 +773,7 @@ export const syncPendientes = async () => {
         await cerrarOperacion(operation.op_id, { status: 'DONE', resultado: resultado && typeof resultado === 'object' ? resultado : null });
         await borrarFotos(operation.fotos);
         synced += 1;
+        if (resultado?.ya_tenia_caso === true) yaTenianCaso.push(resultado.numero || '');
       } catch (error) {
         failed += 1;
         if (error?.code === ERROR_ARCHIVO_LOCAL_FALTANTE) {
@@ -794,7 +790,7 @@ export const syncPendientes = async () => {
         if (error?.network === true || error?.timeout === true) break;
       }
     }
-    return { synced, failed, errors };
+    return { synced, failed, errors, yaTenianCaso };
   })();
   try {
     return await syncInFlightPromise;
