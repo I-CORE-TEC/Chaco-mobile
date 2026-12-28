@@ -83,3 +83,12 @@ test('confirmar a una persona sin documento pide nacimiento y no DNI; con códig
   assert.equal(armada.provincia_nacimiento, 'Chaco');
   assert.equal(f.seccionDesdePlano({dni: 'mf97ba-1', sin_documento: true}, 'datos_personales').dni, 'MF97BA-1');
 });
+
+test('entregar insumos acepta el código: se busca y se manda tal cual', async () => {
+  const s = (await setup()).load('stockApi');
+  assert.equal(s.dniValido('mf97ba-1'), true);
+  assert.equal(s.dniLimpio('mf97ba-1'), 'MF97BA-1');
+  assert.equal(s.momentoBusquedaDni('MF97BA-1'), 'pausa');
+  assert.equal(s.armarQueryPersona({dni: 'mf97ba-1'}), '?dni=MF97BA-1');
+  assert.equal(s.armarEntrega({uuid_cliente: 'u', dni: 'mf97ba-1', lineas: []}).dni, 'MF97BA-1');
+});

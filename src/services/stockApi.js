@@ -13,6 +13,7 @@ import { esSinModulo } from './sinModulo';
 import { textoCantidad, textoInsumoCantidad } from '../utils/cantidad';
 import { formatDate } from '../utils/dates';
 import { MENSAJE_DNI_INVALIDO, dniIngresadoValido } from '../utils/dni';
+import { clavePersona, documentoBuscado, esCodigo } from '../utils/sinDocumento';
 
 export const BASE = '/api/emergencia/';
 const base = (dispositivoId, edificioId) => `${BASE}dispositivos/${encodeURIComponent(dispositivoId)}/edificios/${encodeURIComponent(edificioId)}/stock/`;
@@ -287,7 +288,7 @@ export const armarLineas = (cantidades = {}, insumos = []) => insumos
 
 // Cada armado deja fuera lo vacío: el back no recibe campos en blanco.
 export const armarEntrega = ({ uuid_cliente, dni, lineas, sexo, nombre, apellido, observacion }) => {
-  let cuerpo = { uuid_cliente, dni: soloDigitos(dni), lineas };
+  let cuerpo = { uuid_cliente, dni: documentoBuscado(dni) || soloDigitos(dni), lineas };
   cuerpo = conTexto(cuerpo, 'sexo', sexo);
   cuerpo = conTexto(cuerpo, 'nombre', nombre);
   cuerpo = conTexto(cuerpo, 'apellido', apellido);
@@ -317,7 +318,7 @@ export const normalizarPersona = (payload) => {
     })),
   };
 };
-export const armarQueryPersona = ({ dni, sexo = '' } = {}) => `?dni=${encodeURIComponent(soloDigitos(dni))}${lleno(sexo) ? `&sexo=${encodeURIComponent(sexo.trim())}` : ''}`;
+export const armarQueryPersona = ({ dni, sexo = '' } = {}) => `?dni=${encodeURIComponent(documentoBuscado(dni) || soloDigitos(dni))}${lleno(sexo) ? `&sexo=${encodeURIComponent(sexo.trim())}` : ''}`;
 
 export const normalizarDestinos = (payload) => normalizarPares(payload).map(({ dispositivo, edificio }) => ({ dispositivo, edificio }));
 
@@ -468,8 +469,9 @@ export const hayErrores = (errores) => Object.keys(errores || {}).some((clave) =
   ? Object.keys(errores.cantidades || {}).length > 0 : !!errores[clave]));
 
 // Se quitan solo los separadores (puntos, guiones, espacios): una letra se queda y el DNI no es válido (#1441).
-export const dniLimpio = (valor) => String(valor ?? '').replace(/[.\-\s]/g, '');
-export const dniValido = dniIngresadoValido;
+// Quien no tiene documento se busca con su código (§19), que viaja con su guion.
+export const dniLimpio = (valor) => (esCodigo(valor) ? clavePersona(valor) : String(valor ?? '').replace(/[.\-\s]/g, ''));
+export const dniValido = (valor) => esCodigo(valor) || dniIngresadoValido(valor);
 
 // «Entregar a una persona» busca sola al completar el DNI (#1435): con 8 números enseguida; con 7, tras una pausa de
 // escritura (puede faltar un dígito); con menos, nunca (un DNI parcial permitiría recorrer el padrón). Devuelve
@@ -477,6 +479,8 @@ export const dniValido = dniIngresadoValido;
 export const PAUSA_BUSQUEDA_DNI_MS = 800;
 export const momentoBusquedaDni = (valor) => {
   const limpio = dniLimpio(valor);
+  // El código puede seguir («-1» de «-10»): se espera la pausa.
+  if (esCodigo(limpio)) return 'pausa';
   if (!/^\d+$/.test(limpio)) return null;
   if (limpio.length === 8) return 'ya';
   return limpio.length === 7 ? 'pausa' : null;

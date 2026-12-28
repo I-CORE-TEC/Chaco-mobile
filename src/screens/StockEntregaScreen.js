@@ -15,6 +15,8 @@ import { formatDate } from '../utils/dates';
 import { DNI_MAXLENGTH_TECLEADO } from '../utils/dni';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes } from '../theme';
+import InterruptorSiNo from '../components/InterruptorSiNo';
+import { esCodigo, rotuloDocumento } from '../utils/sinDocumento';
 
 export const SIN_INSUMOS_CON_SALDO = 'Este edificio no tiene insumos con saldo para entregar.';
 const TEXTO_SIN_RED_PERSONA = 'Necesitás conexión para buscar a la persona.';
@@ -28,6 +30,7 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
   const { theme, typography } = useTheme();
   const { showAlert } = useToast();
   const [dni, setDni] = useState('');
+  const [sinDocumento, setSinDocumento] = useState(false);
   const [sexo, setSexo] = useState('');
   const [nombre, setNombre] = useState('');
   const [apellido, setApellido] = useState('');
@@ -138,6 +141,8 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
     else pausa.current = setTimeout(() => { if (!consultados.current.has(limpio)) buscar(limpio, '', true); }, PAUSA_BUSQUEDA_DNI_MS);
   };
 
+  const cambiarSinDocumento = (valor) => { setSinDocumento(valor); cambiarDni(''); };
+
   const buscarPersona = async () => {
     setIntentado(true);
     if (!dniValido(dni)) return;
@@ -165,7 +170,7 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
     setIntentado(true);
     if (hayErrores(validarEntrega(datos))) return;
     const lineas = armarLineas(cantidades, insumos);
-    showAlert('Entregar insumos', `Se descuentan del stock de este edificio y se asientan a nombre del DNI ${dni.trim()}:\n${textoLineas(lineas, insumos)}\nNo se puede deshacer desde la app.`, [
+    showAlert('Entregar insumos', `Se descuentan del stock de este edificio y se asientan a nombre de ${esCodigo(dni) ? `la persona con código ${dni.trim()}` : `DNI ${dni.trim()}`}:\n${textoLineas(lineas, insumos)}\nNo se puede deshacer desde la app.`, [
       { text: 'Revisar', style: 'cancel' },
       { text: 'Entregar', onPress: mandar },
     ]);
@@ -182,7 +187,9 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
       <Aviso mensaje={aviso} tono={['sin_red', 'espera'].includes(falla?.tipo) ? 'warning' : 'danger'} />
 
       <Tarjeta titulo="¿A quién?" ayuda="Se busca en el legajo; si no está, en el Registro con el sexo.">
-        <Campo etiqueta="DNI *" valor={dni} onCambiar={cambiarDni} errores={erroresDe('dni')} deshabilitado={enviando} teclado="number-pad" maxLength={DNI_MAXLENGTH_TECLEADO} />
+        <InterruptorSiNo titulo="No tiene documento" valor={sinDocumento} onChange={cambiarSinDocumento} deshabilitado={enviando} />
+        <Campo etiqueta={sinDocumento ? 'Código * (MF97BA-1)' : 'DNI *'} valor={dni} errores={erroresDe('dni')} deshabilitado={enviando}
+          onCambiar={(valor) => cambiarDni(sinDocumento ? valor.toUpperCase() : valor)} teclado={sinDocumento ? 'default' : 'number-pad'} maxLength={DNI_MAXLENGTH_TECLEADO} />
         {pideSexo ? <Opciones etiqueta="Sexo *" opciones={SEXOS} elegida={sexo} onElegir={setSexo} deshabilitado={enviando} errores={erroresDe('sexo')} /> : null}
         {pideSexo || pideNombre ? (
           <>
@@ -194,7 +201,7 @@ export default function StockEntregaScreen({ dispositivoId, edificioId, onListo,
         <CustomButton title={buscando ? 'Buscando…' : 'Buscar persona'} variant="secondary" iconLeft="search-outline" loading={buscando} disabled={buscando || enviando} onPress={buscarPersona} />
         {persona?.persona ? (
           <Text accessibilityLiveRegion="polite" style={[styles.nombre, { color: theme.colors.text, fontFamily: typography.bold }]}>
-            {[persona.persona.nombre, persona.persona.apellido].filter(Boolean).join(' ') || `DNI ${persona.persona.dni}`}
+            {[persona.persona.nombre, persona.persona.apellido].filter(Boolean).join(' ') || rotuloDocumento(persona.persona.dni, dni)}
           </Text>
         ) : null}
         {persona ? (
