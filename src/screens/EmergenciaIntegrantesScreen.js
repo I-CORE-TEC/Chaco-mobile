@@ -309,7 +309,7 @@ export default function EmergenciaIntegrantesScreen({
     const rotulo = rotuloDeIntegrante(integrante);
     const titulo = rotulo.nombre;
     const detalle = [
-      rotulo.dni ? `DNI ${rotulo.dni}` : null,
+      rotulo.dni ? `DNI ${rotulo.dni}` : rotulo.codigo ? `Sin documento · ${rotulo.codigo}` : null,
       integrante.plaza ? `Cama ${integrante.plaza.nombre || integrante.plaza.codigo}` : null,
       integrante.parentesco || null,
     ].filter(Boolean).join(' · ');

@@ -300,7 +300,10 @@ export const estadoDeIntegrante = (estado) => {
 };
 
 const personaDe = (valor) => (valor && typeof valor === 'object'
-  ? { id: valor.id ?? null, nombre: textoPlano(valor.nombre), dni: textoPlano(valor.dni) } : null);
+  ? {
+    id: valor.id ?? null, nombre: textoPlano(valor.nombre), dni: textoPlano(valor.dni),
+    ...(textoPlano(valor.codigo_sin_documento) ? { codigo_sin_documento: textoPlano(valor.codigo_sin_documento) } : {}),
+  } : null);
 
 const normalizarIntegrante = (fila) => {
   if (!fila || typeof fila !== 'object' || fila.n == null) return null;
@@ -341,10 +344,14 @@ export const adultosParaElegir = (integrantes = [], n = null) => (Array.isArray(
 // Cómo se rotula una persona de la familia: la confirmada, con su nombre; la persona 1 sin confirmar,
 // con el responsable que cargó el caso; si no, «Persona N». `dni`: el de quien se muestra, o ''.
 export const rotuloDeIntegrante = (integrante) => {
-  if (integrante?.persona?.nombre) return { nombre: integrante.persona.nombre, dni: integrante.persona.dni || '', esResponsable: false };
+  // Quien no tiene documento trae `codigo_sin_documento` (§19).
+  const conCodigo = (rotulo, fuente) => (fuente?.codigo_sin_documento ? { ...rotulo, codigo: fuente.codigo_sin_documento } : rotulo);
+  if (integrante?.persona?.nombre) {
+    return conCodigo({ nombre: integrante.persona.nombre, dni: integrante.persona.dni || '', esResponsable: false }, integrante.persona);
+  }
   const responsable = integrante?.responsable;
   if (responsable?.nombre || responsable?.dni) {
-    return { nombre: `${responsable.nombre || `DNI ${responsable.dni}`} (responsable)`, dni: responsable.dni || '', esResponsable: true };
+    return conCodigo({ nombre: `${responsable.nombre || `DNI ${responsable.dni}`} (responsable)`, dni: responsable.dni || '', esResponsable: true }, responsable);
   }
   return { nombre: `Persona ${integrante?.n ?? ''}`.trim(), dni: '', esResponsable: false };
 };

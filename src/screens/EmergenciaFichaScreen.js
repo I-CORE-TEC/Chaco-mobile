@@ -19,6 +19,8 @@ import {
   seccionesCambiadas, seccionesIncompletas, validarCompletar, validarConfirmacion,
 } from '../utils/fichaEmergencia';
 import { tecleadoDniSinBorrar } from '../utils/dni';
+import SinDocumentoCampos from '../components/SinDocumentoCampos';
+import { esCodigo } from '../utils/sinDocumento';
 import { statusTones } from '../theme/statusBadges';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes, radii } from '../theme';
@@ -539,7 +541,8 @@ export default function EmergenciaFichaScreen({
       <Text style={etiqueta}>{`${titulo}${obligatorio ? ' *' : ''}`}</Text>
       <TextInput value={plano[campo] ?? ''} editable={!fijo} multiline={area} maxLength={MAXIMOS[campo]}
         keyboardType={teclado} accessibilityLabel={titulo} placeholder={placeholder} placeholderTextColor={theme.colors.textSoft}
-        onChangeText={(valor) => cambiar({ [campo]: campo === 'dni' ? tecleadoDniSinBorrar(valor) : valor })}
+        autoCapitalize={campo === 'dni' && plano.sin_documento === true ? 'characters' : undefined}
+        onChangeText={(valor) => cambiar({ [campo]: campo !== 'dni' ? valor : plano.sin_documento === true ? valor.toUpperCase() : tecleadoDniSinBorrar(valor) })}
         style={caja(campo, area ? styles.areaTexto : null)} />
       {errorCampo(campo)}
     </View>
@@ -649,7 +652,7 @@ export default function EmergenciaFichaScreen({
         </View>
         {persona.persona || persona.responsable ? <Text style={[styles.texto, { color: theme.colors.text, fontFamily: typography.bold }]}>{rotuloDeIntegrante(persona).nombre}</Text> : null}
         {modo === 'completar' ? (
-          <Text style={ayuda}>{[persona.persona?.dni ? `DNI ${persona.persona.dni}` : null,
+          <Text style={ayuda}>{[persona.persona?.dni ? `DNI ${persona.persona.dni}` : persona.persona?.codigo_sin_documento ? `Sin documento · ${persona.persona.codigo_sin_documento}` : null,
             persona.plaza ? `Cama ${persona.plaza.nombre || persona.plaza.codigo}` : null, persona.parentesco || null].filter(Boolean).join(' · ')}</Text>
         ) : null}
         {modo === 'completar' && faltan.length ? <Text style={ayuda}>{`Falta: ${faltan.join(', ')}.`}</Text> : null}
@@ -683,8 +686,11 @@ export default function EmergenciaFichaScreen({
 
           <View style={tarjeta}>
             <Text accessibilityRole="header" style={tituloSeccion}>2. Datos personales</Text>
-            {texto('dni', 'DNI', { obligatorio: true, teclado: 'number-pad', placeholder: 'Ej.: 12.345.678' })}
-            <Text style={ayuda}>{TEXTO_LEGAJO}</Text>
+            <InterruptorSiNo titulo="No tiene documento" valor={plano.sin_documento === true} deshabilitado={fijo}
+              onChange={(valor) => cambiar({ sin_documento: valor ? true : null, dni: null, documento_extraviado: null })} />
+            {plano.sin_documento === true ? texto('dni', 'Código, si ya tiene uno', { placeholder: 'MF97BA-1' })
+              : texto('dni', 'DNI', { obligatorio: true, teclado: 'number-pad', placeholder: 'Ej.: 12.345.678' })}
+            <Text style={ayuda}>{plano.sin_documento === true ? 'Con su código alcanza. Si no tiene, cargá todos sus datos.' : TEXTO_LEGAJO}</Text>
             {texto('nombre', 'Nombre')}
             {texto('apellido', 'Apellido')}
             <Text style={etiqueta}>Sexo</Text>
@@ -700,7 +706,10 @@ export default function EmergenciaFichaScreen({
             </View>
             {casilla('fecha_nacimiento_aproximada', 'La fecha es aproximada')}
             {texto('telefono', 'Teléfono', { teclado: 'phone-pad' })}
-            {casilla('documento_extraviado', 'Perdió el documento (sabe el número)')}
+            {plano.sin_documento === true && !esCodigo(plano.dni) ? <SinDocumentoCampos valores={plano} deshabilitado={fijo}
+              onCambiar={(campo, valor) => cambiar({ [campo]: valor === false || valor === '' ? null : valor })}
+              errores={Object.fromEntries(['provincia_nacimiento', 'localidad_nacimiento', 'pais_nacimiento', 'otra_persona'].map((campo) => [campo, errorDe(campo)]))} /> : null}
+            {plano.sin_documento === true ? null : casilla('documento_extraviado', 'Perdió el documento (sabe el número)')}
           </View>
 
           <View style={tarjeta}>

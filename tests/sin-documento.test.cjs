@@ -63,3 +63,23 @@ test('con su código, una persona ya registrada no vuelve a pedir nombre ni dón
   assert.deepEqual(Object.keys(r.validarCaso({...datos, sin_documento: true, dni: '30111222', sexo: 'F', nombre: 'a', apellido: 'b',
     fecha_nacimiento: '01/05/2010', provincia_nacimiento: 'Chaco'})), ['dni']);
 });
+
+test('reservar y prestar aceptan el código en el lugar del DNI', async () => {
+  const s = (await setup()).load('plazasAccionesApi');
+  assert.deepEqual(plano(s.validarAccionPlaza('reservar', {dni: 'mf97ba-1'})), {});
+  assert.equal(s.cuerpoAccionPlaza('reservar', {dni: 'mf97ba-1'}).dni, 'MF97BA-1');
+});
+
+test('confirmar a una persona sin documento pide nacimiento y no DNI; con código no pide nada más', async () => {
+  const f = (await setup()).load('../utils/fichaEmergencia');
+  const base = {parentesco: 'HIJO', sin_documento: true};
+  const errores = f.validarConfirmacion(base, {plazaId: 3});
+  for (const campo of ['nombre', 'apellido', 'sexo', 'fecha_nacimiento', 'provincia_nacimiento']) assert.ok(errores[campo], campo);
+  assert.ok(!errores.dni);
+  const conCodigo = f.validarConfirmacion({...base, dni: 'MF97BA-1'}, {plazaId: 3});
+  assert.ok(!conCodigo.dni && !conCodigo.nombre && !conCodigo.provincia_nacimiento);
+  const armada = f.seccionDesdePlano({...base, dni: '', nombre: 'a', provincia_nacimiento: 'Chaco', otra_persona: true}, 'datos_personales');
+  assert.equal(armada.sin_documento, true);
+  assert.equal(armada.provincia_nacimiento, 'Chaco');
+  assert.equal(f.seccionDesdePlano({dni: 'mf97ba-1', sin_documento: true}, 'datos_personales').dni, 'MF97BA-1');
+});
