@@ -85,6 +85,8 @@ async function mount(items, options = {}) {
   const resolve = (dir, name) => {
     const key = name.startsWith('.') ? path.relative(screensDir, path.join(dir, name)).split(path.sep).join('/') : name;
     if (key.startsWith('../components/formulario/')) return load(path.join(screensDir, key + '.js'));
+    if (key === '../components/BecasSinDocumento' && !mocks[key]) return {__esModule: true, default: ({children}) => children};
+    if (key === '../utils/becasSinDocumento' && !mocks[key]) return {identificacionSinDocumento: () => ({}), personaSinDocumento: () => ({})};
     assert.ok(mocks[key], 'Missing screen mock: ' + key); return mocks[key];
   };
   const load = (file) => {

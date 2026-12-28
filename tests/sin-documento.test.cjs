@@ -92,3 +92,15 @@ test('entregar insumos acepta el código: se busca y se manda tal cual', async (
   assert.equal(s.armarQueryPersona({dni: 'mf97ba-1'}), '?dni=MF97BA-1');
   assert.equal(s.armarEntrega({uuid_cliente: 'u', dni: 'mf97ba-1', lineas: []}).dni, 'MF97BA-1');
 });
+
+test('Becas: el caso viaja sin DNI, con su nacimiento, y se puede volver a corregir', async () => {
+  const s = (await setup()).load('../utils/becasSinDocumento');
+  const persona = {sin_documento: true, dni_numero: 'SIN-DOCUMENTO', nombres: ' Ana ', apellido: 'Sosa', dni_sexo: 'f', fecha_nacimiento: '02/03/1997', provincia_nacimiento: 'Chaco'};
+  const viaja = plano(s.identificacionSinDocumento(persona));
+  assert.deepEqual(viaja, {sin_documento: true, sexo: 'F', fecha_nacimiento: '1997-03-02', nombre: 'Ana', apellido: 'Sosa', nacimiento: {provincia: 'Chaco'}, origen: 'manual'});
+  assert.ok(!('dni' in viaja));
+  const vuelta = plano(s.personaSinDocumento(viaja));
+  assert.equal(vuelta.dni_numero, 'SIN-DOCUMENTO');
+  assert.equal(vuelta.provincia_nacimiento, 'Chaco');
+  assert.deepEqual(plano(s.personaSinDocumento({dni: '30111222'})), {});
+});
