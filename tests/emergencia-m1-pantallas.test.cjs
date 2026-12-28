@@ -1308,6 +1308,18 @@ test('EmergenciaApp (barra inferior): Inicio y Cuenta; la barra respeta la misma
   } finally { await ui.close(); }
 });
 
+test('Formulario 1: quien ya tiene código lo carga y alcanza con eso', async () => {
+  const ui = await montarFormulario({encolar: async () => ({envio: {estado: 'enviado', resultado: {numero: 'E-13'}}})});
+  try {
+    await ui.press('Traslado: Bomberos');
+    await ui.press('No tiene documento');
+    await ui.escribir('Código sin documento', 'be84ch-1');
+    await ui.escribir('Dirección o referencia', 'Calle 1');
+    await ui.pressButton('Enviar');
+    assert.equal(ui.cola.calls.encolados.length, 1);
+  } finally { await ui.close(); }
+});
+
 test('Formulario 1: sin documento no pide DNI, pide dónde nació y muestra el código que devuelve el servidor', async () => {
   const ui = await montarFormulario({encolar: async () => ({envio: {estado: 'enviado', resultado: {numero: 'E-12', codigo_sin_documento: 'BE84CH-1'}}})});
   try {

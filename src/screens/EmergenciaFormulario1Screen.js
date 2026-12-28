@@ -644,6 +644,14 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
         ) : null}
 
         <InterruptorSiNo titulo="No tiene documento" valor={datos.sin_documento === true} onChange={cambiarSinDocumento} />
+        {datos.sin_documento === true ? (
+          <>
+            <Text style={[etiqueta, styles.separado]}>Código, si ya tiene uno</Text>
+            <TextInput value={datos.dni} onChangeText={(texto) => cambiar({ dni: texto.toUpperCase() })} autoCapitalize="characters" autoComplete="off"
+              accessibilityLabel="Código sin documento" placeholder="MF97BA-1" placeholderTextColor={theme.colors.textSoft} style={caja(['dni'])} />
+            {errorCampo(['dni'])}
+          </>
+        ) : null}
         {datos.sin_documento !== true ? (
           <>
             <Text style={[etiqueta, styles.separado]}>DNI del responsable *</Text>
