@@ -204,6 +204,18 @@ test('Formulario: sin formulario es null; los campos de archivo se sacan de la d
   assert.equal(servicio.formularioDeIngreso({formulario: {...FORM.formulario, requiere_archivo: true}}).requiereArchivo, true);
 });
 
+test('Formulario: lo opcional que no se carga desde la app se nombra, también dentro de un grupo repetible', async () => {
+  const {servicio} = await entorno(rutas());
+  assert.equal(servicio.textoArchivosOmitidos([]), '');
+  const grupo = {...FORM.formulario.definicion.items[0], clave: 'g-familia', repeticion: {minimo: 0, maximo: null},
+    items: [{tipo_item: 'campo', clave: 'cp-foto', tipo: 'ARCHIVO', texto: 'Foto del carnet', obligatorio: false}]};
+  const definicion = {...FORM.formulario.definicion, items: [...FORM.formulario.definicion.items, grupo]};
+  const f = servicio.formularioDeIngreso({formulario: {...FORM.formulario, definicion}});
+  assert.equal(f.archivosOmitidos.at(-1), 'Foto del carnet');
+  assert.equal(servicio.textoArchivosOmitidos(['Foto del carnet']), 'Desde la app no se puede cargar «Foto del carnet». Es opcional: podés seguir igual.');
+  assert.match(servicio.textoArchivosOmitidos(['A', 'B']), /pueden cargar «A», «B»\. Son opcionales/);
+});
+
 test('Errores del ingreso: se clasifican por status y code', async () => {
   const {acciones} = await entorno(rutas());
   const c = (status, payload, extra = {}) => plano(acciones.clasificarErrorPlaza({status, payload, ...extra}, 'cama'));
@@ -311,6 +323,7 @@ test('Formulario: se dibuja con el renderizador, valida obligatorios y manda res
     await ui.pressButton('Continuar');
     assert.ok(ui.input('Cantidad de pertenencias') && ui.input('Observaciones'));
     assert.ok(!ui.input('Foto del DNI'), 'el archivo opcional no se dibuja');
+    assert.ok(ui.labels().some(l => l.startsWith('Desde la app no se puede') && l.includes('«Foto del DNI»')), 'pero se avisa: ' + ui.labels());
     await ui.pressButton('Continuar');
     assert.ok(ui.labels().some(l => l.includes('Cantidad de pertenencias')), 'falta el obligatorio');
     assert.ok(!ui.button('Ingresar persona'));

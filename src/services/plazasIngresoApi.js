@@ -95,6 +95,16 @@ const sinArchivos = (items, conservarFirma = false) => (Array.isArray(items) ? i
   .filter((item) => !(item?.tipo_item === 'campo' && llevaArchivo({ tipo: item.tipo }) && !(conservarFirma && esCampoFirma({ tipo: item.tipo }))))
   .map((item) => (Array.isArray(item?.items) ? { ...item, items: sinArchivos(item.items, conservarFirma) } : item));
 
+// Los nombres de lo que se sacó, también dentro de un grupo repetible: la pantalla avisa que no se carga desde la app.
+const nombresSinDibujar = (items, conservarFirma) => (Array.isArray(items) ? items : []).flatMap((item) => {
+  if (Array.isArray(item?.items)) return nombresSinDibujar(item.items, conservarFirma);
+  if (item?.canal && !['app', 'ambos'].includes(item.canal)) return [];
+  return sinArchivos([item], conservarFirma).length ? [] : [String(item.texto || '').trim()].filter(Boolean);
+});
+export const textoArchivosOmitidos = (nombres = []) => (nombres.length
+  ? `Desde la app no se ${nombres.length === 1 ? 'puede cargar' : 'pueden cargar'} ${nombres.map((n) => `«${n}»`).join(', ')}. ${nombres.length === 1 ? 'Es opcional' : 'Son opcionales'}: podés seguir igual.`
+  : '');
+
 // `{definicion, version, requiere_archivo}` → lo que dibuja la pantalla. Sin formulario: null.
 const formularioDe = (respuesta, conservarFirma) => {
   const f = respuesta?.formulario;
@@ -103,6 +113,7 @@ const formularioDe = (respuesta, conservarFirma) => {
   return {
     version: f.version ?? definicion.version ?? null,
     requiereArchivo: f.requiere_archivo === true,
+    archivosOmitidos: nombresSinDibujar(definicion.items, conservarFirma),
     definicion: { ...definicion, items: sinArchivos(definicion.items, conservarFirma) },
   };
 };

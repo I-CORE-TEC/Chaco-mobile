@@ -25,7 +25,7 @@ import {
 import {
   ASISTENCIA, AVISOS, CANTIDADES, FOTOS, MAX_DIRECCION, MAX_TRASLADO_OTRO, SEXOS, TRASLADOS,
   aCantidad, asistenciaVisible, filtrarLocalidades, hayErrores, listaDeErrores, mismaIdentidad, personaConfirmada, textoDeCode,
-  personaEnConflicto, resolverIdentidad, sinRespuestaDeIdentidad, textoDeOcultos, topesAsistencia, totalDeclarado, validarCaso, validarConsulta,
+  personaEnConflicto, resolverIdentidad, sinRespuestaDeIdentidad, textoDeOcultos, textoYaTeniaCaso, topesAsistencia, totalDeclarado, validarCaso, validarConsulta,
 } from '../utils/emergencia';
 import { statusTones } from '../theme/statusBadges';
 import { keyboardDismissModeFor } from '../utils/teclado';
@@ -468,7 +468,9 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
         return;
       }
       terminado.current = true;
-      if (envio?.estado === 'enviado') {
+      if (envio?.estado === 'enviado' && envio.resultado?.ya_tenia_caso === true) {
+        showAlert('La familia ya tenía un caso', textoYaTeniaCaso([envio.resultado.numero]), [{ text: 'Entendido' }]);
+      } else if (envio?.estado === 'enviado') {
         showToast({ type: 'success', message: envio.resultado?.numero ? `Familia enviada: caso ${envio.resultado.numero}.` : 'Familia enviada.' });
       } else if (envio?.estado === 'error') {
         showToast({ type: 'warning', message: textoDeCode(envio.code, envio.detail) });

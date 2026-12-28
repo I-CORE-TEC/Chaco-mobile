@@ -24,7 +24,7 @@ export const CIERRES = {
     titulo: 'Familia alojada',
     boton: 'Alojar a la familia',
     icono: 'home-outline',
-    resumen: ({ confirmadas }) => `Están las ${personas(confirmadas)} confirmadas. El ingreso se cierra con la familia alojada y las camas reservadas que sobren se liberan.`,
+    resumen: ({ confirmadas }) => `${confirmadas === 1 ? 'Está la única persona confirmada' : `Están las ${confirmadas} personas confirmadas`}. El ingreso se cierra con la familia alojada y las camas reservadas que sobren se liberan.`,
     pregunta: ({ confirmadas, total }) => `Se aloja a la familia: ${confirmadas} de ${total}. El ingreso se cierra y no se puede deshacer desde la app.`,
     confirmar: 'Alojar',
     destructiva: false,

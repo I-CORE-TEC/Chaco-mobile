@@ -66,6 +66,7 @@ async function setup(platform = 'android', {secureStoreSeparado = false, mocks: 
     withTransactionAsync: async task => { sql.exec('BEGIN'); try { await task(); sql.exec('COMMIT'); } catch (e) {sql.exec('ROLLBACK'); throw e;} },
   };
   let online = true;
+  let aperturasFallidas = 0;
   let fetchHandler = async () => response(401, {detail: 'Invalid token.'});
   let locationHandler = async () => ({coords: {latitude: -27.45, longitude: -58.98}});
   let currentTime = null;
@@ -95,7 +96,7 @@ async function setup(platform = 'android', {secureStoreSeparado = false, mocks: 
     '../config/apiConfig': {API_CONFIG: {djangoBaseUrl: 'https://example.test'}},
     '@react-native-community/netinfo': {default: {fetch: async () => ({isConnected: online, isInternetReachable: online})}},
     'expo-file-system/legacy': {documentDirectory: 'file:///test/', getInfoAsync: (...args) => fileInfoHandler(...args), copyAsync: async () => {}, makeDirectoryAsync: async () => {}, EncodingType: {Base64: 'base64'}, readAsStringAsync: async () => 'aW1hZ2U='},
-    'expo-sqlite': {openDatabaseAsync: async () => db},
+    'expo-sqlite': {openDatabaseAsync: async () => { if (aperturasFallidas > 0) { aperturasFallidas -= 1; throw new Error('disk I/O error'); } return db; }},
     'expo-location': {getCurrentPositionAsync: (...args) => locationHandler(...args)},
     'expo-crypto': {randomUUID: () => require('node:crypto').randomUUID(), CryptoDigestAlgorithm: {SHA256: 'SHA-256'},
       digestStringAsync: async (algoritmo, texto) => {
@@ -135,7 +136,7 @@ async function setup(platform = 'android', {secureStoreSeparado = false, mocks: 
   const setPeriod = (start, end) => sql.prepare("UPDATE local_relevamientos SET payload_json=? WHERE local_id='remote_django_becas_1'")
     .run(JSON.stringify({...campaign, fecha_asignada: start, fecha_hasta: end}));
   return {definition: load('./definicionFormulario'), attachments: load('./webAttachments'), images: load('./webImages'), location: load('./ubicacion'), conditions: load('./condiciones'), identity: load('./identityLookup'), modulos: load('./modulos'), api, service, dates: load('../utils/dates'), values, secure, legacy, setSecureFalla: value => {secureFalla = value;}, sql, setPeriod,
-    setNow: value => {currentTime = new Date(value).getTime();}, setOnline: value => {online = value;}, setFetch: handler => {fetchHandler = handler;}, setLocation: handler => {locationHandler = handler;},
+    setNow: value => {currentTime = new Date(value).getTime();}, setOnline: value => {online = value;}, setAperturasFallidas: value => {aperturasFallidas = value;}, setFetch: handler => {fetchHandler = handler;}, setLocation: handler => {locationHandler = handler;},
     setNavigator: value => {navigatorValue = value;}, setGlobal: (name, value) => {context[name] = value;}, setAppVersion: value => {appVersion = value;}, setFileInfo: handler => {fileInfoHandler = handler;}, load,
     // Otra instancia del módulo sobre la misma base: lo que ve la app al volver a abrirse.
     reload: name => { modules.delete(name); return load(name); }};

@@ -34,6 +34,7 @@ import { ahoraCorregido } from '../services/reloj';
 import * as DocumentPicker from '../services/documentPicker';
 import relevamientoService, { validateFormularioAttachment } from '../services/relevamientoService';
 import { becasRequest } from '../services/becasApi';
+import { DIR_ARCHIVOS_FORMULARIO, borrarBorradorBecas, guardarBorradorBecas, leerBorradorBecas } from '../services/becasBorrador';
 import { designColors, fontSizes, radii } from '../theme';
 import { formatDate as formatAppDate, isDateTimeActive, formatDateTimeRange, closingSoonLabel } from '../utils/dates';
 import { keyboardDismissModeFor } from '../utils/teclado';
@@ -60,10 +61,17 @@ const emptyDniForm = {
 };
 
 const RENAPER_RESET_FIELDS = ['dni_numero', 'dni_sexo', 'apellido', 'nombres', 'fecha_nacimiento'];
-const DYNAMIC_ATTACHMENTS_DIR = `${FileSystemLegacy.documentDirectory || ''}dynamic-question-images`;
+const DYNAMIC_ATTACHMENTS_DIR = DIR_ARCHIVOS_FORMULARIO;
+const AUTOGUARDADO_MS = 800;
+const CONTACTO_VACIO = { celular: '', email_contacto: '' };
+const APODERADO_VACIO = { nombre: '', apellido: '', dni: '', sexo: '', fecha_nacimiento: '' };
+
+// Lo cargado difiere de lo que había al abrir el formulario (vacío y sin valor son lo mismo).
+const difiere = (actual = {}, inicial = {}) => [...new Set([...Object.keys(actual), ...Object.keys(inicial)])]
+  .some((clave) => (actual[clave] ?? '') !== (inicial[clave] ?? ''));
 const DOCUMENT_FOLDER_KEY = 'dynamic-document-folder-uri';
 
-export default function RelevamientoDetailScreen({ relevamientoId, onClose, syncStatus = 'synced', syncPendingCount = 0, onSyncPress }) {
+export default function RelevamientoDetailScreen({ relevamientoId, onClose, syncStatus = 'synced', syncPendingCount = 0, onSyncPress, atrasRef = null }) {
   const { theme, typography, isDark } = useTheme();
   const { showToast, showAlert } = useToast();
   const Alert = { alert: showAlert };
@@ -124,6 +132,9 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
   const capturedAtRef = useRef(null);
   const gpsCoordsRef = useRef(null);
   const gpsCapturePromiseRef = useRef(null);
+  // Con qué abrió el formulario, para saber si hay algo cargado; y si ya se envió, para no volver a guardarlo.
+  const formularioInicialRef = useRef(null);
+  const formularioEnviadoRef = useRef(false);
   const assignedFormScrollRef = useRef(null);
   const now = useAssignmentClock(detail ? [detail] : []);
 
@@ -821,13 +832,113 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       }
     });
     setDynamicValues(initialDynamicValues);
-    setContactForm({ celular: '', email_contacto: '' });
-    setApoderadoForm({ nombre: '', apellido: '', dni: '', sexo: '', fecha_nacimiento: '' });
+    setContactForm(CONTACTO_VACIO);
+    setApoderadoForm(APODERADO_VACIO);
+    formularioInicialRef.current = { identidad: emptyDniForm, valores: initialDynamicValues, contacto: CONTACTO_VACIO, apoderado: APODERADO_VACIO };
+    formularioEnviadoRef.current = false;
     gpsCoordsRef.current = null;
     setIdentificationOrigin('manual');
     setRenaperStatus('PENDIENTE');
     setRenaperResult(null);
     setRenaperError('');
+  };
+
+  // Hay algo cargado que todavía no se envió.
+  const hayCambios = formMode && !formularioEnviadoRef.current && !!formularioInicialRef.current
+    && (difiere(dniForm, formularioInicialRef.current.identidad) || difiere(dynamicValues, formularioInicialRef.current.valores)
+      || difiere(contactForm, formularioInicialRef.current.contacto) || difiere(apoderadoForm, formularioInicialRef.current.apoderado));
+
+  // La corrección de un caso rechazado no usa borrador: el caso sigue completo en la cola.
+  const borradorActual = hayCambios && !editingOperation ? {
+    version: capturedDefinitionRef.current?.version ?? null,
+    identidad: dniForm, contacto: contactForm, apoderado: apoderadoForm, valores: dynamicValues,
+    paso: currentStep, pasoMaximo: maxVisitedStep, origen: identificationOrigin, qrPendiente: pendingQrIdentity,
+    renaper: { estado: renaperStatus === 'VALIDANDO' ? 'PENDIENTE' : renaperStatus, resultado: renaperResult, error: renaperError },
+    gps: gpsCoordsRef.current,
+  } : null;
+  const borradorRef = useRef(null);
+  borradorRef.current = borradorActual;
+
+  useEffect(() => {
+    if (!borradorRef.current) return undefined;
+    const timer = setTimeout(() => {
+      if (borradorRef.current && !formularioEnviadoRef.current) guardarBorradorBecas(relevamientoId, borradorRef.current);
+    }, AUTOGUARDADO_MS);
+    return () => clearTimeout(timer);
+  }, [dniForm, contactForm, apoderadoForm, dynamicValues, currentStep, maxVisitedStep, renaperStatus, formMode]);
+
+  // Lo último tipeado no espera al temporizador si se cierra la pantalla.
+  useEffect(() => () => {
+    if (borradorRef.current && !formularioEnviadoRef.current) guardarBorradorBecas(relevamientoId, borradorRef.current);
+  }, [relevamientoId]);
+
+  const cerrarFormulario = () => {
+    resetPersonForm();
+    setFormMode(false);
+  };
+
+  // Vale para el botón del encabezado, el Atrás de Android y el del navegador.
+  const salirDelFormulario = () => {
+    if (submittingFormulario) {
+      showToast({ type: 'info', message: 'Se está guardando la persona. Esperá un momento.' });
+      return;
+    }
+    if (!hayCambios) { cerrarFormulario(); return; }
+    const conArchivosWeb = Platform.OS === 'web'
+      && Object.values(dynamicValues).some((valor) => valor?.uri && !String(valor.uri).startsWith('data:'));
+    Alert.alert('¿Salir sin enviar?', editingOperation
+      ? 'Los cambios de esta corrección se pierden. El caso queda como estaba, para corregirlo después.'
+      : `Lo que cargaste queda como borrador en este teléfono por 48 horas; lo retomás con «Agregar persona».${
+        conArchivosWeb ? ' Las fotos y archivos hay que volver a adjuntarlos.' : ''}`, [
+      { text: 'Seguir cargando', style: 'cancel' },
+      { text: 'Salir', style: 'destructive', onPress: () => {
+        if (borradorRef.current) guardarBorradorBecas(relevamientoId, borradorRef.current);
+        cerrarFormulario();
+      } },
+    ]);
+  };
+
+  // Primero se cierra lo que esté abierto encima del formulario.
+  const volverAtras = () => {
+    if (previewVisible) setPreviewVisible(false);
+    else if (scannerVisible) closeDniScanner();
+    else if (photoCameraField) closePhotoCamera();
+    else if (galleryField) closeGallery();
+    else if (documentField) closeDocumentBrowser();
+    else if (formMode) salirDelFormulario();
+    else onClose();
+  };
+  if (atrasRef) atrasRef.current = volverAtras;
+  useEffect(() => () => { if (atrasRef) atrasRef.current = null; }, []);
+
+  const retomarBorrador = (borrador, definition) => {
+    const mismaVersion = (borrador.version ?? null) === (definition?.version ?? null);
+    setDniForm({ ...emptyDniForm, ...borrador.identidad });
+    setContactForm({ ...CONTACTO_VACIO, ...borrador.contacto });
+    setApoderadoForm({ ...APODERADO_VACIO, ...borrador.apoderado });
+    setIdentificationOrigin(borrador.origen || 'manual');
+    setPendingQrIdentity(!!borrador.qrPendiente);
+    setRenaperStatus(borrador.renaper?.estado || 'PENDIENTE');
+    setRenaperResult(borrador.renaper?.resultado || null);
+    setRenaperError(borrador.renaper?.error || '');
+    // Si el formulario cambió, las respuestas pueden no corresponder a las preguntas nuevas.
+    if (mismaVersion) setDynamicValues((iniciales) => ({ ...iniciales, ...borrador.valores }));
+    const tope = mismaVersion ? Infinity : 2;
+    setCurrentStep(Math.min(borrador.paso || 1, tope));
+    setMaxVisitedStep(Math.min(borrador.pasoMaximo || 1, tope));
+    if (borrador.gps) gpsCoordsRef.current = borrador.gps;
+    if (!mismaVersion) {
+      showToast({ type: 'warning', message: 'El formulario cambió desde que empezaste. Recuperamos los datos de la persona; las demás respuestas hay que volver a cargarlas.' });
+    } else if (borrador.sinArchivos) {
+      showToast({ type: 'info', message: 'Recuperamos lo que habías cargado. Las fotos y archivos hay que volver a adjuntarlos.' });
+    }
+  };
+
+  const abrirFormulario = (definition, borrador = null) => {
+    resetPersonForm(definition);
+    if (borrador) retomarBorrador(borrador, definition);
+    if (!borrador?.gps) captureGpsSilently();
+    setFormMode(true);
   };
 
   const startNewCase = async () => {
@@ -843,9 +954,20 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       }
       if (fresh.estado !== 'EN_CURSO') throw new Error('El relevamiento ya no está en curso. Actualizá la agenda.');
       setDetail(fresh);
-      resetPersonForm(fresh.definicion_formulario || {});
-      captureGpsSilently();
-      setFormMode(true);
+      const definition = fresh.definicion_formulario || {};
+      const borrador = await leerBorradorBecas(relevamientoId);
+      if (!borrador) { abrirFormulario(definition); return; }
+      const { apellido, nombres, dni_numero: dni } = borrador.identidad || {};
+      const persona = [`${apellido || ''} ${nombres || ''}`.trim(), dni ? `DNI ${dni}` : ''].filter(Boolean).join(', ');
+      Alert.alert('Tenés una carga sin terminar',
+        `${persona ? `Quedó a medio cargar: ${persona}.` : 'Quedó una persona a medio cargar.'} Si empezás de nuevo, ese borrador se borra.`, [
+          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Empezar de nuevo', style: 'destructive', onPress: async () => {
+            await borrarBorradorBecas(relevamientoId);
+            abrirFormulario(definition);
+          } },
+          { text: 'Continuar', onPress: () => abrirFormulario(definition, borrador) },
+        ]);
     } catch (error) {
       Alert.alert('Formulario', error.message);
     } finally {
@@ -962,6 +1084,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     setDynamicValues(values);
     setContactForm(recovered.contacto);
     setApoderadoForm(recovered.apoderado);
+    formularioInicialRef.current = recovered;
     setIdentificationOrigin(identity.origen || 'manual');
     setRenaperStatus(payload.data?.meta?.renaper_estado || 'PENDIENTE');
     setRenaperResult(payload.data?.meta?.renaper_resultado || null);
@@ -1271,10 +1394,13 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       const result = editingOperation
         ? await relevamientoService.correctFailedFormulario(editingOperation.local_id, payload)
         : await relevamientoService.saveBecasFormulario(payload);
+      // La persona ya está en la cola, con su copia de los archivos: el borrador no hace falta.
+      // En una corrección no se toca el borrador de otra persona que haya quedado a medio cargar.
+      formularioEnviadoRef.current = true;
+      if (!editingOperation) await borrarBorradorBecas(relevamientoId, dynamicValues);
       const closeSavedForm = async () => {
         await refreshFormularios();
-        resetPersonForm();
-        setFormMode(false);
+        cerrarFormulario();
       };
       if (result?.syncResult?.offline || result?.syncResult?.failed > 0) {
         Alert.alert(
@@ -2155,10 +2281,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
             syncPendingCount={syncPendingCount}
             onSyncPress={onSyncPress}
             showBackButton
-            onBackPress={() => {
-              resetPersonForm();
-              setFormMode(false);
-            }}
+            onBackPress={salirDelFormulario}
           />
         </View>
 
@@ -2484,8 +2607,10 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
                 onPress={startNewCase}
                 style={[styles.primaryAction, { backgroundColor: theme.colors.primary }]}
               >
-                <Ionicons name="person-add-outline" size={18} color="#FFFFFF" />
-                <Text style={[styles.primaryActionText, { fontFamily: typography.bold }]}>AGREGAR PERSONA</Text>
+                {startingCase
+                  ? <ActivityIndicator size="small" color="#FFFFFF" />
+                  : <Ionicons name="person-add-outline" size={18} color="#FFFFFF" />}
+                <Text style={[styles.primaryActionText, { fontFamily: typography.bold }]}>{startingCase ? 'ABRIENDO…' : 'AGREGAR PERSONA'}</Text>
               </TouchableOpacity> : null}
               {cupoCompleto ? (
                 <View style={[styles.card, { backgroundColor: '#FEF2F2', borderColor: '#EF4444' }]}>

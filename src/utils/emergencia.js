@@ -452,3 +452,13 @@ export const resumenDeFamilia = (datos = {}) => {
   return [nombre || null, datos.dni ? `DNI ${cleanDigits(datos.dni)}` : null,
     total ? `${total} persona${total === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ') || 'Familia sin datos';
 };
+
+// El relevamiento de una familia que ya tenía un caso abierto (§6, `ya_tenia_caso`): el back no abre otro y deja lo
+// declarado en el historial del que estaba. `numeros`: los casos de los envíos que salieron juntos.
+export const textoYaTeniaCaso = (numeros = []) => {
+  const conocidos = numeros.filter(Boolean);
+  if (numeros.length > 1) {
+    return `${numeros.length} familias ya tenían un caso abierto${conocidos.length ? ` (${conocidos.join(', ')})` : ''}: no se crearon otros. Lo que cargaste quedó en el historial de cada caso.`;
+  }
+  return `La familia ya tenía ${conocidos.length ? `abierto el caso ${conocidos[0]}` : 'un caso abierto'}: no se creó otro. Lo que cargaste quedó en su historial.`;
+};

@@ -41,7 +41,7 @@ export default function StockTraspasoScreen({ dispositivoId, edificioId, onListo
 
   // Tras un resultado incierto el formulario queda congelado: solo «Reintentar» (mismo cuerpo) y «Salir».
   const enviando = enviandoPedido || congelado;
-  const datos = { cantidades, insumos, destino };
+  const datos = { cantidades, insumos, rechazos, destino };
   const erroresCliente = intentado ? validarTraspaso(datos) : {};
   const erroresDestino = [...(erroresCliente.destino ? [erroresCliente.destino] : []), ...(erroresServidor.destino || []), ...(erroresServidor.destino_dispositivo_id || []),
     ...(erroresServidor.destino_edificio_id || [])];

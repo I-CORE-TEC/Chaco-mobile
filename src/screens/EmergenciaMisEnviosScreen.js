@@ -4,7 +4,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import CustomButton from '../components/CustomButton';
 import { descartar, getEnviosLocales, getMisEnvios, reintentar } from '../services/emergenciaCola';
-import { ESTADOS_LOCALES, TEXTO_DEMORADO, estadoDelCaso, listaDeErrores, textoDeCode } from '../utils/emergencia';
+import { ESTADOS_LOCALES, TEXTO_DEMORADO, estadoDelCaso, listaDeErrores, textoDeCode, textoYaTeniaCaso } from '../utils/emergencia';
 import { formatDate } from '../utils/dates';
 import { statusTones } from '../theme/statusBadges';
 import { fontSizes, radii } from '../theme';
@@ -65,6 +65,7 @@ export default function EmergenciaMisEnviosScreen({ syncTick = 0, enviadosTick =
     try {
       const res = await reintentar(item.uuid_cliente);
       if (res?.offline) showToast({ type: 'warning', message: 'Sin conexión. Se envía solo cuando vuelva.' });
+      else if (res?.yaTenianCaso?.length) showToast({ type: 'info', message: textoYaTeniaCaso(res.yaTenianCaso) });
       else if (res?.synced > 0) showToast({ type: 'success', message: 'Familia enviada.' });
       else if (res?.failed > 0) showToast({ type: 'warning', message: 'No se pudo enviar. Mirá el detalle.' });
       await cargar();

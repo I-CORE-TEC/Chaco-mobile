@@ -1025,6 +1025,17 @@ test('Formulario 1: una consulta lenta no confirma a otra persona si cambió el 
   } finally { await ui.close(); }
 });
 
+test('Formulario 1: si la familia ya tenía un caso, se avisa cuál es y que no se creó otro', async () => {
+  const ui = await montarFormulario({borrador: {datos: COMPLETO},
+    encolar: (uuid) => ({uuid_cliente: uuid, envio: {estado: 'enviado', resultado: {numero: '2026-000184', ya_tenia_caso: true}}})});
+  try {
+    await renderer.act(async () => { await ui.button('Enviar').props.onPress(); await esperar(); });
+    assert.equal(ui.alerts.at(-1)[0], 'La familia ya tenía un caso');
+    assert.match(ui.alerts.at(-1)[1], /^La familia ya tenía abierto el caso 2026-000184: no se creó otro\./);
+    assert.equal(ui.terminados.length, 1);
+  } finally { await ui.close(); }
+});
+
 test('Formulario 1: un segundo toque en «Enviar» mientras se envía no hace nada', async () => {
   const pendiente = diferida();
   const ui = await montarFormulario({borrador: {datos: COMPLETO}, encolar: () => pendiente.promesa});

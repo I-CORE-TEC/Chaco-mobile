@@ -124,9 +124,11 @@ test('cada módulo declara sus entradas: ninguno usa ya el panel lateral ni un b
   assert.ok(!fs.existsSync(path.join(root, 'src/components/SettingsPanel.js')));
 });
 
-test('Becas: el Atrás de Android y del navegador vuelve a Inicio desde otra pestaña, salvo con el detalle de un relevamiento abierto', () => {
+test('Becas: el Atrás de Android y del navegador vuelve a Inicio desde otra pestaña y, con un relevamiento abierto, lo decide su pantalla', () => {
   const fuente = fs.readFileSync(path.join(root, 'src/navigation/BecasApp.js'), 'utf8');
   assert.ok(/import useBotonAtras from '\.\.\/hooks\/useBotonAtras'/.test(fuente), 'importa el hook');
-  assert.ok(/useBotonAtras\(\{\s*activo: activeTab !== 'Inicio' && !selectedRelevamientoId,\s*alAtras: \(\) => handleTabPress\('Inicio'\)\s*\}\)/.test(fuente),
-    'activo fuera de Inicio y sin detalle; Atrás vuelve a Inicio');
+  assert.equal(fuente.match(/useBotonAtras\(\{/g).length, 1, 'una sola marca de historial');
+  assert.ok(/activo: !!selectedRelevamientoId \|\| activeTab !== 'Inicio'/.test(fuente), 'activo fuera de Inicio y con detalle');
+  assert.ok(/if \(!selectedRelevamientoId\) handleTabPress\('Inicio'\)/.test(fuente), 'sin detalle vuelve a Inicio');
+  assert.ok(/atrasRef=\{atrasDelDetalle\}/.test(fuente), 'el detalle registra su Atrás');
 });

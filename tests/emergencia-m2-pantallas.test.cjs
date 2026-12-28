@@ -337,9 +337,33 @@ test('Buscar con la familia alojada acá: se puede sumar a quienes llegaron aunq
   } finally { await ui.close(); }
 });
 
+test('Buscar con un caso abierto: si se ocuparon las camas queda «Avisar a la mesa» sin buscar de nuevo; sin permiso para avisar, se limpia', async () => {
+  const sinCamas = (call) => (call.url.endsWith('/ingresar-con-caso/')
+    ? response(400, {code: 'VALIDACION', detail: 'No hay camas libres.', plazas: ['No hay camas libres.']})
+    : response(200, {caso: {...CASO, estado: 'EN_GESTION'}, ya_tenia_caso: true}));
+  const ui = await buscarConCaso(sinCamas);
+  try {
+    await ui.pressButton('Ingresar con este caso');
+    await ui.aceptarAlerta('Ingresar con este caso');
+    assert.ok(ui.labels().includes('No hay camas libres.'));
+    assert.ok(ui.labels().includes('Sin camas libres en este dispositivo'));
+    assert.deepEqual(ui.titulos(), ['Buscar', 'Avisar a la mesa']);
+    await ui.pressButton('Avisar a la mesa');
+    await ui.aceptarAlerta('Avisar a la mesa');
+    assert.deepEqual(postsDeBuscar(ui.calls).map(c => c.url.split('/').at(-2)), ['ingresar-con-caso', 'avisar-con-caso']);
+    assert.match(ui.toasts.at(-1).message, /^Aviso sumado al caso/);
+  } finally { await ui.close(); }
+  const otra = await buscarConCaso(sinCamas, {...CON_CASO, puede_avisar_a_la_mesa: false});
+  try {
+    await otra.pressButton('Ingresar con este caso');
+    await otra.aceptarAlerta('Ingresar con este caso');
+    assert.deepEqual(otra.titulos(), ['Buscar']);
+  } finally { await otra.close(); }
+});
+
 test('Buscar con un caso abierto: un 400 o un 409 muestran el detalle; un corte no se reintenta, pide buscar de nuevo', async () => {
   const casos = [
-    [() => response(400, {code: 'VALIDACION', detail: 'No hay camas libres.', plazas: ['No hay camas libres.']}), 'No hay camas libres.'],
+    [() => response(400, {code: 'VALIDACION', detail: 'El caso ya está cerrado.'}), 'El caso ya está cerrado.'],
     [() => response(409, {detail: 'El caso cambió mientras tanto.', estado_actual: 'CERRADO'}), 'El caso cambió mientras tanto.'],
     [fallaDeRed, 'No se pudo confirmar si quedó registrado. Buscá a la familia de nuevo para ver cómo está el caso.'],
   ];

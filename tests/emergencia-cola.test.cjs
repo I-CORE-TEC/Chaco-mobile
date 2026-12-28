@@ -141,6 +141,16 @@ test('un 200 (ya existía) también cierra el envío como DONE', async () => {
   assert.equal(op(ctx.r).status, 'DONE');
 });
 
+test('la familia ya tenía caso: el envío queda DONE y la pasada informa a qué caso se sumó', async () => {
+  const ctx = await preparar();
+  await encolado(ctx, {fotos: false});
+  router(ctx.r, async () => response(200, {...CREADO, ya_tenia_caso: true}));
+  const res = await ctx.cola.syncPendientes();
+  assert.equal(res.synced, 1);
+  assert.deepEqual([...res.yaTenianCaso], ['2026-000184']);
+  assert.equal(op(ctx.r).status, 'DONE');
+});
+
 test('400 VALIDACION: vuelve a borrador editable con los errores por campo y el MISMO uuid', async () => {
   const ctx = await preparar();
   const {r, cola, borrados} = ctx;

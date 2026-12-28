@@ -9,6 +9,7 @@ import { openSqliteSerialized, serializeSqliteAccess } from './sqliteAccess';
 import { esSinModulo, notificarSinModulo as avisarSinModulo, subscribeSinModulo } from './sinModulo';
 import { persistWebAttachment } from './webAttachments';
 import { firmanteDe, partesDeCelda } from './definicionFormulario';
+import { timeoutDelArchivo } from './tiempoEnvio';
 
 // Módulo Relevamiento de Dispositivos: caché de inspecciones y cola de envíos offline.
 // Va aparte del de Becas: base, carpeta de archivos y rutas propias.
@@ -66,7 +67,12 @@ const createError = (code, message) => Object.assign(new Error(message), { code 
 
 const getSqliteDb = async () => {
   if (!sqliteDbPromise) {
-    sqliteDbPromise = openSqliteSerialized(SQLite.openDatabaseAsync, SQLITE_DB_NAME).then(serializeSqliteAccess);
+    // Una apertura fallida no se guarda: el próximo uso vuelve a intentar.
+    sqliteDbPromise = openSqliteSerialized(SQLite.openDatabaseAsync, SQLITE_DB_NAME).then(serializeSqliteAccess)
+      .catch((error) => {
+        sqliteDbPromise = null;
+        throw error;
+      });
   }
   return sqliteDbPromise;
 };
@@ -94,6 +100,30 @@ const recoverStaleInFlightOperations = async (db) => {
   );
 };
 
+// De un envío confirmado queda lo que usa `mapEnvio` y lo que lo identifica: las respuestas, las
+// observaciones y los archivos (en la web van adentro de la fila) ya los tiene el servidor.
+const payloadEntregado = ({ _owner_user_id, modulo, inspeccion_id, uuid_cliente, version_capturada, avisos } = {}) => ({
+  _owner_user_id, modulo, inspeccion_id, uuid_cliente, version_capturada, avisos, entregado: true,
+});
+
+// Los envíos confirmados y los rechazados que uno confirmado reemplazó. Lo que está en cola, con
+// error o conservado para que el agente decida no se toca. Alcanza también a los de versiones anteriores.
+const depurarEntregadas = async (db) => {
+  const filas = await db.getAllAsync(
+    `SELECT op_id FROM ${SQLITE_OUTBOX_TABLE} o
+     WHERE json_extract(payload_json, '$.entregado') IS NULL
+       AND (status = 'DONE' OR (status = 'DISCARDED' AND COALESCE(last_error_json, '') NOT LIKE ?
+         AND EXISTS (SELECT 1 FROM ${SQLITE_OUTBOX_TABLE} d WHERE d.owner_user_id = o.owner_user_id
+           AND d.inspeccion_id = o.inspeccion_id AND d.status = 'DONE' AND d.created_at >= o.created_at)))`, MARCA_CONSERVADA);
+  for (const { op_id: opId } of filas) {
+    const fila = await db.getFirstAsync(`SELECT payload_json FROM ${SQLITE_OUTBOX_TABLE} WHERE op_id = ?`, opId);
+    const payload = safeParse(fila?.payload_json, {});
+    await db.runAsync(`UPDATE ${SQLITE_OUTBOX_TABLE} SET payload_json = ? WHERE op_id = ?`,
+      JSON.stringify(payloadEntregado(payload)), opId);
+    await borrarArchivosLocales(payload);
+  }
+};
+
 const ensureSqliteReady = async () => {
   if (!sqliteInitPromise) {
     sqliteInitPromise = (async () => {
@@ -101,6 +131,7 @@ const ensureSqliteReady = async () => {
       await db.execAsync(`
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = FULL;
+        PRAGMA secure_delete = ON;
         CREATE TABLE IF NOT EXISTS ${SQLITE_LISTADO_TABLE} (
           owner_user_id TEXT NOT NULL,
           inspeccion_id TEXT NOT NULL,
@@ -138,7 +169,17 @@ const ensureSqliteReady = async () => {
         ON ${SQLITE_OUTBOX_TABLE} (owner_user_id, status, created_at);
       `);
       await recoverStaleInFlightOperations(db);
-    })();
+      try {
+        await depurarEntregadas(db);
+      } catch (error) {
+        // Se reintenta en el próximo arranque; no debe impedir abrir la cola.
+        console.warn('[DISPOSITIVOS][DEPURAR]', error?.message);
+      }
+    })().catch((error) => {
+      // Un fallo al abrir la base no queda guardado: el próximo uso vuelve a intentar.
+      sqliteInitPromise = null;
+      throw error;
+    });
   }
   await sqliteInitPromise;
 };
@@ -681,7 +722,7 @@ const subirItem = async (inspeccionId, tipo, item) => {
     ? { clave: item.clave, uuid_cliente: item.uuid_cliente, ...(item.fila ? { fila: item.fila } : {}) }
     : { uuid_cliente: item.uuid_cliente, descripcion: item.descripcion || null };
   return becasUploadFile(rutaInspeccion(inspeccionId, `${tipo}/`), {
-    fileUri: item.uri, fileName: item.fileName, mimeType: item.mimeType, fields,
+    fileUri: item.uri, fileName: item.fileName, mimeType: item.mimeType, fields, timeoutMs: timeoutDelArchivo(item),
   });
 };
 
@@ -828,10 +869,11 @@ export const syncPendientes = async () => {
       if (proximo && Number.isFinite(proximo) && proximo > ahora) continue;
       if (!await marcarEnVuelo(operation.op_id)) continue;
       try {
-        const payload = await ejecutarOperacion(operation, ownerId);
+        await ejecutarOperacion(operation, ownerId);
         await cerrarOperacion(operation.op_id, { status: 'DONE' });
-        await borrarArchivosLocales(payload);
         synced += 1;
+        // El envío ya está confirmado: si no se puede depurar ahora, se hace al volver a abrir la app.
+        await depurarEntregadas(db).catch((error) => console.warn('[DISPOSITIVOS][DEPURAR]', error?.message));
       } catch (error) {
         failed += 1;
         const { accion, info } = await aplicarFalla(operation, error);

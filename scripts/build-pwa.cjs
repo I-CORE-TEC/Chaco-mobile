@@ -36,10 +36,35 @@ const urls = assets.map(file => '/' + path.relative(root, file).split(path.sep).
 fs.writeFileSync(path.join(root, 'sw.js'), `
 const CACHE = ${JSON.stringify(cache)};
 const ASSETS = ${JSON.stringify(urls)};
+const SIGUIENTE = '/__shell-siguiente';
+// Una pagina es de esta version solo si todos los bundles que pide estan precargados aca.
+const esDeEstaVersion = html => {
+  const bundles = html.match(/\\/_expo\\/static\\/[^"'\\s>]+/g) || [];
+  return bundles.length > 0 && bundles.every(bundle => ASSETS.includes(bundle));
+};
+// La ultima pagina que el service worker anterior bajo de la red ya era de esta version.
+const yaSeAbrioEstaVersion = async () => {
+  for (const key of await caches.keys()) {
+    if (!key.startsWith('datanach-shell-') || key === CACHE) continue;
+    const cache = await caches.open(key);
+    // '/index.html' cubre a los service workers que pisaban su propio shell con la pagina nueva.
+    for (const ruta of [SIGUIENTE, '/index.html']) {
+      const pagina = await cache.match(ruta);
+      if (pagina && esDeEstaVersion(await pagina.text())) return true;
+    }
+  }
+  return false;
+};
 self.addEventListener('install', event => {
-  // Atomic install. A partial download never replaces a usable offline shell.
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
-  // Wait for open windows to close; never reload a form during capture.
+  event.waitUntil((async () => {
+    // Atomic install. A partial download never replaces a usable offline shell.
+    await (await caches.open(CACHE)).addAll(ASSETS);
+    // Por defecto se espera a que se cierren las ventanas. Si la unica abierta ya corre esta
+    // version, se activa ahora: esperar la dejaria sin sus archivos al recargar sin red.
+    // Activar no recarga la pagina, asi que no interrumpe una captura.
+    const ventanas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (ventanas.length <= 1 && await yaSeAbrioEstaVersion()) await self.skipWaiting();
+  })());
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys
@@ -74,7 +99,14 @@ self.addEventListener('fetch', event => {
         const response = await fetch(event.request);
         // Un 5xx del servidor no vale mas que el shell que ya funciona.
         if (response.ok) {
-          await cache.put('/index.html', response.clone());
+          // La pagina de otra version pide bundles que este cache no tiene: guardarla como
+          // shell dejaba la app en blanco al recargar sin red. Se anota aparte para el
+          // service worker nuevo. Un portal cautivo tampoco reemplaza el shell.
+          const html = await response.clone().text();
+          const propia = esDeEstaVersion(html);
+          if (propia || html.includes('/_expo/static/')) {
+            await cache.put(propia ? '/index.html' : SIGUIENTE, response.clone());
+          }
           return response;
         }
       } catch {}

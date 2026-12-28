@@ -327,7 +327,8 @@ hay notificaciones). Con uno solo entra directo. De ahí:
 - **Con un caso abierto** (desde 1.6.0, §13.10.1): si `buscar` trae `caso_abierto`, la misma pantalla muestra cuál
   es y ofrece «Ingresar con este caso» (`puede_ingresar_con_caso`) y «Avisar a la mesa»
   (`puede_avisar_a_la_mesa`), con confirmación y sin Formulario 1: manda solo el DNI. `puede_ingresar_igual` no se
-  mira en este caso. Si el resultado queda incierto no se reintenta: se busca de nuevo. Necesita un back con
+  mira en este caso. Si al ingresar ya no hay camas (400 `plazas`), queda ofrecido «Avisar a la mesa» (desde 1.6.2).
+  Si el resultado queda incierto no se reintenta: se busca de nuevo. Necesita un back con
   `ingresar-con-caso/` y `avisar-con-caso/` (Cambio 658).
 - **Derivación** (`EmergenciaDerivacionScreen`, §13.3 y §13.4): caso, prioridad, responsable,
   camas pedidas, vencimiento (una vencida se puede aceptar igual), la familia y sus necesidades.
@@ -597,10 +598,23 @@ instalación en el dispositivo.
   aceptada no se repite por tener un adjunto pendiente.
 - La app solicita almacenamiento persistente, pero el navegador decide si lo concede.
   Borrar los datos del sitio puede eliminar capturas todavía no sincronizadas.
-  Solo una captura guardada entra en la cola; un formulario abierto sin guardar
-  no sobrevive al cierre.
+  Solo una captura guardada entra en la cola. Una persona a medio cargar en Becas (desde
+  1.6.3) queda como borrador en el teléfono, por usuario y relevamiento, durante 48 h: se
+  borra al enviarla o al cerrar sesión. En la web el borrador no conserva las fotos y
+  archivos elegidos, solo las firmas.
+- Desde 1.6.3, cuando el servidor confirma un envío de Becas o Dispositivos se borran del
+  teléfono sus respuestas, datos personales y archivos; quedan los identificadores. En Becas
+  el DNI y el nombre se conservan hasta que la lista del servidor trae el caso, para
+  detectar repetidos sin conexión. Desde 1.6.5 volver a leer el detalle conserva esa lista
+  guardada: antes, al volver de «Agregar persona», los casos quedaban sin nombre ni DNI. Lo pendiente, con error o descartado no se toca. Al abrir
+  la versión nueva se limpia también lo que dejaron las anteriores.
+- Cada subida de archivos tiene un tiempo máximo según su peso (90 s más 20 s por MB, hasta
+  4 minutos). Al vencer, ese envío queda para reintentar y la cola sigue con los demás.
 - Las actualizaciones esperan al cierre de las ventanas; no recargan una captura
-  en curso. El navegador puede suspender una PWA cerrada: hay que reabrirla para
+  en curso. Desde 1.6.4, si la única ventana abierta ya cargó la versión nueva, esta se
+  activa sin esperar (tampoco recarga). El service worker solo guarda como página offline
+  la que pide archivos de su propia versión: antes, recargar sin red después de una
+  actualización podía dejar la app en blanco. El navegador puede suspender una PWA cerrada: hay que reabrirla para
   asegurar el envío de pendientes.
 - El APK y la PWA tienen almacenamiento independiente. Sincronizar el APK antes
   de cambiar de distribución; instalar la PWA no migra los datos del APK.

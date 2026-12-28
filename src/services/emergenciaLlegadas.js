@@ -528,7 +528,7 @@ export const resolverCasoAbierto = async (sesion, dispositivoId, dni, accion) =>
   const limpio = cleanDigits(dni);
   const pedido = accion === 'avisar' ? avisarConCaso : ingresarConCaso;
   try {
-    const payload = await conSesion(sesion, (op) => pedido(dispositivoId, limpio, op), { timeoutMs: LIMITES.accionMs });
+    const payload = await conSesion(sesion, (op) => pedido(dispositivoId, limpio, op), { timeoutMs: LIMITES.accionMs, campos: ['plazas'] });
     // Un envío de la puerta de ese DNI que había quedado sin resultado ya no tiene a qué volver.
     await olvidarPuerta(sesion, dispositivoId, limpio).catch(() => {});
     return { caso: normalizarCaso(payload?.caso), reservadas: entero(payload?.reservadas), faltantes: entero(payload?.faltantes) };

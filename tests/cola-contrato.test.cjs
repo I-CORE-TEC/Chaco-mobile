@@ -359,10 +359,10 @@ test('restaurar respeta al dueño de la captura', async () => {
 
 test('reemplazar un adjunto rechazado sube el archivo nuevo y deja el caso SYNCED', async () => {
   const r = await setup(); await enqueue(r, {remote_formulario_id: 99, adjuntos_formulario: [attachment('one'), attachment('two')]});
-  const subidos = [];
+  const subidos = []; const preguntas = [];
   r.setFetch(async (url, options) => {
     const archivo = options.body.fields.find(([campo]) => campo === 'archivo')?.[1];
-    subidos.push(archivo?.name);
+    subidos.push(archivo?.name); preguntas.push(options.body.fields.find(([campo]) => campo === 'pregunta_global')?.[1]);
     return subidos.length === 1 ? response(400, {archivo: ['Formato inválido']}) : response(201, {id: 2});
   });
   await r.service.syncPendingOperations();
@@ -375,7 +375,8 @@ test('reemplazar un adjunto rechazado sube el archivo nuevo y deja el caso SYNCE
   const value = payloadOf(r);
   assert.equal(value.remote_formulario_id, 99); assert.deepEqual(plano(value.attachment_results), {});
   assert.deepEqual(plano(value.uploaded_attachment_keys).sort(), ['one', 'two']);
-  assert.equal(value.adjuntos_formulario[0].key, 'one'); assert.equal(value.adjuntos_formulario[0].field_id, 'one');
+  assert.equal(preguntas[2], 'one', 'el archivo nuevo sube para la misma pregunta');
+  assert.equal(value.adjuntos_formulario, undefined, 'confirmado: el archivo no queda en la cola');
   assert.equal(local(r).sync_estado, 'SINCRONIZADO');
 });
 

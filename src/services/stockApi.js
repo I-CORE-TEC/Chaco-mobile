@@ -444,14 +444,22 @@ export const TEXTO_SIN_LINEAS = 'Cargá la cantidad de al menos un insumo.';
 export const TEXTO_CANTIDAD_INVALIDA = 'La cantidad tiene que ser un número entero mayor que 0.';
 
 // → { lineas?: msg, cantidades: { [item_id]: msg } }. Cantidad en blanco = ese insumo no se manda.
-export const validarCantidades = (cantidades = {}, insumos = []) => {
+// `conTope`: lo que sale del edificio (entregar, traspasar) no puede pasar del saldo mostrado; un rechazo del back
+// (`rechazos`) trae el saldo de ahora y manda sobre el que se leyó al abrir.
+export const textoSuperaSaldo = (saldo, unidad = '') => `No alcanza: hay ${textoCantidad(saldo, unidad)}.`;
+export const validarCantidades = (cantidades = {}, insumos = [], { conTope = false, rechazos = {} } = {}) => {
   const errores = { cantidades: {} };
   let alguna = false;
   insumos.forEach((insumo) => {
     const valor = String(cantidades[insumo.item_id] ?? '').trim();
     if (!valor || /^0+$/.test(valor)) return;
-    if (cantidadValida(valor)) alguna = true;
-    else errores.cantidades[insumo.item_id] = TEXTO_CANTIDAD_INVALIDA;
+    if (!cantidadValida(valor)) {
+      errores.cantidades[insumo.item_id] = TEXTO_CANTIDAD_INVALIDA;
+      return;
+    }
+    alguna = true;
+    const saldo = rechazos?.[insumo.item_id]?.cantidad ?? insumo.saldo;
+    if (conTope && saldo != null && Number(valor) > Number(saldo)) errores.cantidades[insumo.item_id] = textoSuperaSaldo(saldo, insumo.unidad);
   });
   if (!alguna && !Object.keys(errores.cantidades).length) errores.lineas = TEXTO_SIN_LINEAS;
   return errores;
@@ -473,8 +481,8 @@ export const momentoBusquedaDni = (valor) => {
   if (limpio.length === 8) return 'ya';
   return limpio.length === 7 ? 'pausa' : null;
 };
-export const validarEntrega = ({ dni, cantidades, insumos, pideSexo, sexo, pideNombre, nombre, apellido }) => {
-  const errores = validarCantidades(cantidades, insumos);
+export const validarEntrega = ({ dni, cantidades, insumos, rechazos, pideSexo, sexo, pideNombre, nombre, apellido }) => {
+  const errores = validarCantidades(cantidades, insumos, { conTope: true, rechazos });
   if (!dniValido(dni)) errores.dni = MENSAJE_DNI_INVALIDO;
   // Alta mínima (§17.1): con nombre y apellido no hace falta el sexo.
   const conNombre = lleno(nombre) && lleno(apellido);
@@ -491,8 +499,8 @@ export const validarIngreso = ({ cantidades, insumos, origen, origen_detalle }) 
   else if (origen === ORIGEN_CON_DETALLE && !lleno(origen_detalle)) errores.origen_detalle = 'Contá de dónde viene.';
   return errores;
 };
-export const validarTraspaso = ({ cantidades, insumos, destino }) => {
-  const errores = validarCantidades(cantidades, insumos);
+export const validarTraspaso = ({ cantidades, insumos, rechazos, destino }) => {
+  const errores = validarCantidades(cantidades, insumos, { conTope: true, rechazos });
   if (!destino) errores.destino = 'Elegí a qué edificio se traspasa.';
   return errores;
 };

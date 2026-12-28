@@ -109,6 +109,7 @@ async function mountDetail(options = {}) {
     }},
     '../services/relevamientoService': {__esModule: true, default: service, validateFormularioAttachment: async () => {}},
     '../services/becasApi': {becasRequest: async () => ({})},
+    '../services/becasBorrador': runtime.load('./becasBorrador'),
     '../theme/statusBadges': {relevamientoBadge: state => ({label: state}), casoBadge: state => ({label: state})},
     '../context/ThemeContext': {useTheme: () => ({theme, typography})},
     '../context/ToastContext': {useToast: () => ({showToast: value => alerts.push(value), showAlert: (...args) => alerts.push(args)})},

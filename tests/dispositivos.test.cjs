@@ -52,12 +52,12 @@ test('encola y envia en orden resultado, adjuntos y fotos con los bodies del con
   const {envio} = await enviar();
   assert.equal(envio.estado, 'pendiente');
   assert.equal(await d.getPendingCount(), 1);
+  const op = payloadOf(r);
   const calls = router(r, async (call) => (sufijo(call) === 'resultado/' ? OK_RESULTADO(call) : OK_ARCHIVO(call)));
   const resultado = await d.syncPendientes();
   assert.equal(resultado.synced, 1);
   assert.deepEqual(escritos(calls).map(sufijo), ['resultado/', 'adjuntos/', 'fotos/']);
   const [res, adj, foto] = escritos(calls);
-  const op = payloadOf(r);
   assert.deepEqual(JSON.parse(JSON.stringify(res.body)), {criticidad: 'MEDIA', observaciones: 'Humedad', uuid_cliente: op.uuid_cliente,
     version_capturada: 10, respuestas: {'cp-techo': 'Bueno', 'cp-plano': {archivo_adjunto: true, nombre: 'plano.pdf'}}});
   assert.deepEqual(campos(adj), {clave: 'cp-plano', uuid_cliente: op.archivos[0].uuid_cliente});
@@ -173,10 +173,11 @@ test('UUID_EN_USO regenera el uuid una sola vez y reintenta', async () => {
   const {r, d, enviar} = await preparar({archivos: {}});
   await enviar();
   const uuidOriginal = payloadOf(r).fotos[0].uuid_cliente;
-  let primera = true;
+  let primera = true; let guardadoAlReintentar;
   const calls = router(r, async (call) => {
     if (sufijo(call) === 'resultado/') return OK_RESULTADO(call);
     if (primera) { primera = false; return response(409, {detail: 'foto', code: 'UUID_EN_USO'}); }
+    guardadoAlReintentar = payloadOf(r).fotos[0].uuid_cliente;
     return response(201, {id: 1});
   });
   assert.equal((await d.syncPendientes()).synced, 1);
@@ -184,7 +185,7 @@ test('UUID_EN_USO regenera el uuid una sola vez y reintenta', async () => {
   assert.equal(fotos.length, 2);
   assert.equal(campos(fotos[0]).uuid_cliente, uuidOriginal);
   assert.notEqual(campos(fotos[1]).uuid_cliente, uuidOriginal);
-  assert.equal(payloadOf(r).fotos[0].uuid_cliente, campos(fotos[1]).uuid_cliente);
+  assert.equal(guardadoAlReintentar, campos(fotos[1]).uuid_cliente);
 });
 
 test('si UUID_EN_USO vuelve despues de regenerar, es permanente', async () => {

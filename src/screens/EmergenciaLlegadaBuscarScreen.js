@@ -184,6 +184,7 @@ export default function EmergenciaLlegadaBuscarScreen({
   };
 
   // §13.10.1. Salga como salga, el resultado mostrado ya es viejo: se limpia y se vuelve a buscar con el mismo DNI.
+  // Salvo el 400 `plazas`: el caso no cambió, solo se ocuparon las camas. Queda «Avisar a la mesa», si se puede.
   const mandarConCaso = async (accion, busqueda) => {
     if (buscandoRef.current || !sesion) return;
     buscandoRef.current = true;
@@ -213,7 +214,9 @@ export default function EmergenciaLlegadaBuscarScreen({
       else if (c.tipo === 'sin_modulo') onSinModulo?.(c.mensaje);
       else {
         if (c.espera) empezarEspera(c.espera);
-        if (c.tipo !== 'espera') setResultado(null);
+        const sinCamas = accion === 'ingresar' && c.tipo === 'validacion' && c.errores?.plazas?.length > 0;
+        if (sinCamas && busqueda.puede_avisar_a_la_mesa === true) setResultado({ ...busqueda, plazas_libres: 0, puede_ingresar_con_caso: false });
+        else if (c.tipo !== 'espera') setResultado(null);
         setFalla(c);
       }
     } finally {
