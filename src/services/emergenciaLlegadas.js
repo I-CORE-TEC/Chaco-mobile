@@ -9,7 +9,7 @@ import {
 import { esSinModulo } from './sinModulo';
 import { CANTIDADES, datosDelCaso, datosIniciales, erroresDelServidor, validarCaso } from '../utils/emergencia';
 import { MENSAJE_DNI_INVALIDO, cleanDigits, isValidDni } from '../utils/dni';
-import { SIN_DOCUMENTO_CLAVE, clavePersona, esCodigo } from '../utils/sinDocumento';
+import { SIN_DOCUMENTO_CLAVE, clavePersona, esCodigo, esClaveSinDocumento } from '../utils/sinDocumento';
 import { CAMPOS_FICHA, SECCIONES_OPCIONALES, fichaDesdePlano } from '../utils/fichaEmergencia';
 import { hayConexion } from './emergenciaKits';
 import {
@@ -1247,10 +1247,10 @@ export const TEXTO_AVISAR_INCIERTO = 'No se pudo saber si el aviso llegó. «Rei
 export const TEXTO_REINGRESAR = 'El envío anterior no había llegado al servidor: no se creó ningún caso. Cargá los datos de la familia de nuevo.';
 
 // El Formulario 1 de la puerta empieza con el DNI buscado.
-const dniQueViaja = (clave) => (clave === SIN_DOCUMENTO_CLAVE ? '' : clave);
+const dniQueViaja = (clave) => (esClaveSinDocumento(clave) ? '' : clave);
 export const datosDeLaPuerta = (dni = '') => {
   const clave = clavePersona(dni);
-  return { ...datosIniciales(), dni: dniQueViaja(clave), sin_documento: clave === SIN_DOCUMENTO_CLAVE };
+  return { ...datosIniciales(), dni: dniQueViaja(clave), sin_documento: esClaveSinDocumento(clave) };
 };
 
 // validarCaso (M1) sin lo que en la puerta es opcional: la dirección (vale la del dispositivo) y nombre
@@ -1323,6 +1323,21 @@ export const olvidarPuerta = async (sesion, dispositivoId, dni, uuid = null) => 
   });
 };
 
+export const nuevaClaveSinDocumento = () => `${SIN_DOCUMENTO_CLAVE}:${crearUuid()}`;
+
+// Las familias sin documento con un envío sin resultado en ese dispositivo: no se pueden buscar, se listan.
+export const puertasSinDocumentoPendientes = async (sesion, dispositivoId) => {
+  if (!sesion?.owner) return [];
+  const prefijo = `${dispositivoId}:`;
+  const todas = await enOrdenGuardado(() => leerJson(clavePuerta(sesion.owner)));
+  return Object.entries(todas)
+    .filter(([id, p]) => id.startsWith(prefijo) && esClaveSinDocumento(id.slice(prefijo.length)) && pendienteConDatos(p))
+    .map(([id, p]) => ({
+      clave: id.slice(prefijo.length), accion: p.accion,
+      nombre: [texto(p.datos.apellido), texto(p.datos.nombre)].filter(Boolean).join(', ') || 'Sin nombre',
+    }));
+};
+
 const tituloAccion = (accion) => (accion === 'ingresar' ? 'Ingresar igual' : 'Avisar a la mesa');
 
 // Manda el cuerpo de la puerta y normaliza; los errores salen con `clasificacion` (local o del pedido).
@@ -1349,7 +1364,7 @@ const resuelvePuerta = (tipo, nuevo) => tipo === 'validacion' || tipo === 'uuid_
 export const enviarPuerta = async (sesion, dispositivoId, accion, datos = {}, { dni } = {}) => {
   if (!ACCIONES_PUERTA.includes(accion)) throw new Error(`Acción desconocida: ${accion}`);
   const dniClave = clavePersona(dni ?? datos.dni);
-  const conDni = { ...datos, dni: dniQueViaja(dniClave), ...(dniClave === SIN_DOCUMENTO_CLAVE ? { sin_documento: true } : {}) };
+  const conDni = { ...datos, dni: dniQueViaja(dniClave), ...(esClaveSinDocumento(dniClave) ? { sin_documento: true } : {}) };
   const errores = validarPuerta(conDni);
   if (Object.keys(errores).length) throw crearErrorLocal(errores);
   const owner = sesion.owner;

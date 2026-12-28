@@ -20,8 +20,17 @@ export const esCodigo = (valor) => CODIGO.test(texto(valor).toUpperCase());
 // esta marca (no viaja al servidor).
 export const SIN_DOCUMENTO_CLAVE = 'SIN-DOCUMENTO';
 export const CODIGO_INVALIDO = 'El código es como MF97BA-1.';
+// Cada familia sin documento de la puerta lleva su propia marca (`SIN-DOCUMENTO:<uuid>`): con una sola, el
+// envío sin resultado de una bloqueaba a la siguiente.
+export const esClaveSinDocumento = (valor) => typeof valor === 'string'
+  && (valor === SIN_DOCUMENTO_CLAVE || valor.startsWith(`${SIN_DOCUMENTO_CLAVE}:`));
+
+// «Es otra persona» vale para los datos que se mandaron: si cambia quién es, se vuelve a preguntar.
+export const sinConfirmacionVieja = (cambios, valor = false) => (
+  ['nombre', 'apellido', 'fecha_nacimiento'].some((campo) => campo in cambios) ? { ...cambios, otra_persona: valor } : cambios);
+
 export const clavePersona = (valor) => {
-  if (valor === SIN_DOCUMENTO_CLAVE) return valor;
+  if (esClaveSinDocumento(valor)) return valor;
   return esCodigo(valor) ? texto(valor).toUpperCase() : cleanDigits(valor);
 };
 

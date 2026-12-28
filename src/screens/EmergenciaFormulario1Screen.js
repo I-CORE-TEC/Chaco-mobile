@@ -9,6 +9,7 @@ import CameraModal from '../components/CameraModal';
 import InterruptorSiNo from '../components/InterruptorSiNo';
 import IdentidadEnConflicto from '../components/IdentidadEnConflicto';
 import SinDocumentoCampos from '../components/SinDocumentoCampos';
+import { sinConfirmacionVieja } from '../utils/sinDocumento';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import * as ImagePicker from '../services/imagePicker';
@@ -131,7 +132,8 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
     if (!terminado.current && ultimo.current) guardarBorrador(ultimo.current.uuid, ultimo.current.datos).catch(() => {});
   }, []);
 
-  const cambiar = (cambios) => {
+  const cambiar = (pedidos) => {
+    const cambios = sinConfirmacionVieja(pedidos);
     const cambio = (campo) => campo in cambios && String(cambios[campo] ?? '') !== String(datosRef.current?.[campo] ?? '');
     // Una consulta solo por DNI no depende del sexo: elegirlo mientras vuela no la descarta.
     const cambiaIdentidad = cambio('dni') || (cambio('sexo') && consultaConSexo.current);

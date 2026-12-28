@@ -739,3 +739,18 @@ test('No tiene documento: se da de alta sin DNI y, si hay un legajo parecido, pi
     assert.deepEqual(ui.listos, [MAPA]);
   } finally { await ui.close(); }
 });
+
+test('No tiene documento: al apagar y prender no queda nada de la persona anterior; un código sin buscar no deja seguir', async () => {
+  const ui = await montar({});
+  try {
+    const interruptor = (titulo) => ui.all('InterruptorSiNo').find(n => n.props.titulo === titulo);
+    const prender = (v) => ui.interactuar(() => interruptor('No tiene documento').props.onChange(v));
+    await prender(true);
+    await ui.escribir('Nombre', 'Ana');
+    await prender(false);
+    await prender(true);
+    assert.equal(ui.input('Nombre').props.value, '');
+    await ui.escribir('Código de la persona', 'MF97BA-1');
+    assert.ok(!ui.all('CustomButton').some(n => n.props.title === 'Continuar'), 'primero hay que buscar el código');
+  } finally { await ui.close(); }
+});

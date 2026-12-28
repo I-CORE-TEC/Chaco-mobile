@@ -105,6 +105,7 @@ async function baseMocks() {
     '../utils/emergencia': runtime.load('../utils/emergencia'),
     '../utils/cantidad': runtime.load('../utils/cantidad'),
     '../utils/dni': runtime.load('../utils/dni'),
+    '../utils/sinDocumento': runtime.load('../utils/sinDocumento'),
     '../utils/dates': runtime.dates,
     '../services/identityLookup': runtime.identity,
   }};

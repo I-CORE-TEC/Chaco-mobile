@@ -656,3 +656,21 @@ test('477: alojar y diferencia inciertos con la derivación: el 409 «cambió» 
   igual(await l.alojar(sesion, 184, {}, {incierto: true, derivacion: 55}).then(x => [x.resultado, x.estado]), ['ya_hecho', 'ALOJADO']);
   igual(await l.cerrarDiferencia(sesion, 184, {motivo: 'NO_LLEGO'}, {incierto: true, derivacion: 55}).then(x => [x.resultado, x.estado]), ['ya_hecho', 'ALOJADO']);
 });
+
+test('sin documento: el envío sin resultado de una familia no bloquea a la siguiente y se puede reintentar', async () => {
+  const {r, l, sesion} = await preparar();
+  const calls = router(r, () => response(503, {}));
+  const familia = (clave, apellido) => ({...DATOS, dni: '', sin_documento: true, nombre: 'Rosa', apellido, sexo: 'F',
+    fecha_nacimiento: '02/03/1984', provincia_nacimiento: 'Chaco'});
+  const a = l.nuevaClaveSinDocumento();
+  const b = l.nuevaClaveSinDocumento();
+  assert.notEqual(a, b);
+  await assert.rejects(l.enviarPuerta(sesion, 9, 'ingresar', familia(a, 'Sosa'), {dni: a}));
+  assert.equal(await l.puertaPendiente(sesion, 9, b), null, 'la segunda familia arranca limpia');
+  await assert.rejects(l.enviarPuerta(sesion, 9, 'avisar', familia(b, 'Paz'), {dni: b}));
+  assert.equal(calls[1].body.apellido, 'Paz');
+  assert.ok(!calls[1].body.dni);
+  const pendientes = await l.puertasSinDocumentoPendientes(sesion, 9);
+  igual(pendientes.map((p) => [p.clave, p.accion, p.nombre]), [[a, 'ingresar', 'Sosa, Rosa'], [b, 'avisar', 'Paz, Rosa']]);
+  igual(await l.puertasSinDocumentoPendientes(sesion, 8), []);
+});

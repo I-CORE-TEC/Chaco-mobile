@@ -960,7 +960,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       const borrador = await leerBorradorBecas(relevamientoId);
       if (!borrador) { abrirFormulario(definition); return; }
       const { apellido, nombres, dni_numero: dni } = borrador.identidad || {};
-      const persona = [`${apellido || ''} ${nombres || ''}`.trim(), dni ? (dni === 'SIN-DOCUMENTO' ? 'sin documento' : `DNI ${dni}`) : ''].filter(Boolean).join(', ');
+      const persona = [`${apellido || ''} ${nombres || ''}`.trim(), dni ? (dni === 'Sin documento' ? 'sin documento' : `DNI ${dni}`) : ''].filter(Boolean).join(', ');
       Alert.alert('Tenés una carga sin terminar',
         `${persona ? `Quedó a medio cargar: ${persona}.` : 'Quedó una persona a medio cargar.'} Si empezás de nuevo, ese borrador se borra.`, [
           { text: 'Cancelar', style: 'cancel' },
@@ -2026,8 +2026,8 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
               </Text>
             </View>
           </View>
-          <BecasSinDocumento persona={dniForm} onApagar={() => setDniForm(emptyDniForm)}
-            onContinuar={(persona) => { const next = { ...emptyDniForm, ...persona }; setDniForm(next); setPendingQrIdentity(false); setIdentificationOrigin('manual'); setRenaperStatus('PENDIENTE'); setRenaperResult(null); setRenaperError(''); goToAssignedStep(2, next); }}>
+          <BecasSinDocumento persona={dniForm} onContinuar={(persona) => goToAssignedStep(2, persona)}
+            onPersona={(persona) => { setDniForm({ ...emptyDniForm, ...persona }); setPendingQrIdentity(false); setIdentificationOrigin('manual'); setRenaperStatus('PENDIENTE'); setRenaperResult(null); setRenaperError(''); setMaxVisitedStep(1); }}>
           <TouchableOpacity
             activeOpacity={0.88}
             onPress={openDniScanner}

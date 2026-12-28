@@ -19,7 +19,7 @@ import {
 import { evaluarDiseno, problemasDeLaCarga } from '../services/definicionFormulario';
 import { DNI_MAXLENGTH_TECLEADO } from '../utils/dni';
 import { keyboardDismissModeFor } from '../utils/teclado';
-import { documentoBuscado, rotuloDocumento } from '../utils/sinDocumento';
+import { documentoBuscado, rotuloDocumento, sinConfirmacionVieja } from '../utils/sinDocumento';
 import { fontSizes, radii } from '../theme';
 
 // Solo informa al padre: un error de su callback no corta la pantalla.
@@ -118,11 +118,12 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   const cambiarSinDocumento = (valor) => {
     if (ocupado) return;
     cambiarDni('');
+    setAlta(ALTA_VACIA);
     setSinDocumento(valor);
     setIntentado(false);
   };
   const ponerAlta = (campo, valor) => {
-    setAlta((prev) => ({ ...prev, [campo]: valor }));
+    setAlta((prev) => ({ ...prev, ...sinConfirmacionVieja({ [campo]: valor }) }));
     setErroresServidor((prev) => ({ ...prev, [campo]: null }));
   };
 
@@ -407,7 +408,7 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
         </View>
       ) : null}
 
-      {(resultado || sinDocumento) && !bloqueo && !sinPermisoAlta ? (
+      {(resultado || (sinDocumento && !dni.trim())) && !bloqueo && !sinPermisoAlta ? (
         <CustomButton title="Continuar" size="L" iconRight="arrow-forward" loading={cargandoFormulario} disabled={ocupado} onPress={seguirDePersona} />
       ) : null}
     </>

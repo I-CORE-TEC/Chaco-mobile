@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import CustomButton from './CustomButton';
 import FechaInput from './FechaInput';
@@ -6,18 +6,21 @@ import TextInput from './FormInput';
 import InterruptorSiNo from './InterruptorSiNo';
 import SinDocumentoCampos from './SinDocumentoCampos';
 import { useTheme } from '../context/ThemeContext';
-import { SIN_DOCUMENTO_CLAVE, validarSinDocumento } from '../utils/sinDocumento';
+import { sinConfirmacionVieja, validarSinDocumento } from '../utils/sinDocumento';
+import { BECAS_SIN_DOCUMENTO } from '../utils/becasSinDocumento';
 import { fontSizes, radii } from '../theme';
 
 // Paso de identificación de Becas para quien no tiene documento (§19). Apagado, muestra lo de siempre
 // (`children`: escanear y cargar el DNI). Prendido, pide los datos y sigue sin consultar a nadie.
-// `onContinuar(persona)`: con las claves del formulario de la persona. `onApagar()`: limpia esa persona.
-export default function BecasSinDocumento({ persona, onContinuar, onApagar, children }) {
+// Lo cargado vive en la persona de la pantalla (así entra en el borrador): `onPersona(persona)` la reemplaza
+// y `onContinuar(persona)` avanza. Apagarlo devuelve lo que había antes de prenderlo.
+export default function BecasSinDocumento({ persona, onPersona, onContinuar, children }) {
   const { theme, typography } = useTheme();
-  const [prendido, setPrendido] = useState(persona.sin_documento === true);
-  const [datos, setDatos] = useState(persona.sin_documento === true ? persona : {});
+  const prendido = persona.sin_documento === true;
+  const datos = prendido ? persona : {};
+  const anterior = useRef({});
   const [intentado, setIntentado] = useState(false);
-  const cambiar = (clave, valor) => setDatos((previos) => ({ ...previos, [clave]: valor }));
+  const cambiar = (clave, valor) => onPersona({ ...persona, ...sinConfirmacionVieja({ [clave]: valor }) });
   const errores = intentado ? validarSinDocumento({ ...datos, nombre: datos.nombres, sexo: datos.dni_sexo }) : {};
   const etiqueta = [styles.etiqueta, { color: theme.colors.text, fontFamily: typography.semibold }];
   const mensajes = (clave) => (errores[clave] || []).map((m) => (
@@ -33,15 +36,14 @@ export default function BecasSinDocumento({ persona, onContinuar, onApagar, chil
   );
 
   const alternar = (valor) => {
-    setPrendido(valor);
     setIntentado(false);
-    setDatos({});
-    if (!valor) onApagar();
+    if (valor) anterior.current = persona;
+    onPersona(valor ? { sin_documento: true, dni_numero: BECAS_SIN_DOCUMENTO } : anterior.current);
   };
   const continuar = () => {
     setIntentado(true);
     if (Object.keys(validarSinDocumento({ ...datos, nombre: datos.nombres, sexo: datos.dni_sexo })).length) return;
-    onContinuar({ ...datos, sin_documento: true, dni_numero: SIN_DOCUMENTO_CLAVE });
+    onContinuar(datos);
   };
 
   return (

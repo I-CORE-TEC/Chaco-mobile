@@ -16,7 +16,7 @@ import {
 import { consultarPersona } from '../services/emergenciaApi';
 import { DECEASED_MESSAGE, identityFailure } from '../services/identityLookup';
 import { cleanDigits, normalizeDateText } from '../utils/dni';
-import { SIN_DOCUMENTO_CLAVE, TEXTO_CODIGO_PENDIENTE, clavePersona, esCodigo } from '../utils/sinDocumento';
+import { TEXTO_CODIGO_PENDIENTE, clavePersona, esClaveSinDocumento, esCodigo, sinConfirmacionVieja } from '../utils/sinDocumento';
 import {
   ASISTENCIA, AVISOS, CANTIDADES, MAX_DIRECCION, MAX_TRASLADO_OTRO, SEXOS, TRASLADOS, aCantidad, asistenciaVisible, listaDeErrores, personaEnConflicto, resolverIdentidad, sinRespuestaDeIdentidad, textoDeOcultos, topesAsistencia, totalDeclarado,
 } from '../utils/emergencia';
@@ -80,7 +80,7 @@ export default function EmergenciaPuertaScreen({
   const { showAlert, showToast } = useToast();
   // La persona buscada: su DNI, su código, o nada porque no tiene documento (§19).
   const clave = clavePersona(dni);
-  const sinDocumento = clave === SIN_DOCUMENTO_CLAVE;
+  const sinDocumento = esClaveSinDocumento(clave);
   const conCodigo = esCodigo(clave);
   const camasConocidas = plazasLibres != null;
   const [sesion, setSesion] = useState(null);
@@ -178,7 +178,7 @@ export default function EmergenciaPuertaScreen({
     if (fijo) return;
     setTocado(true);
     setDatos((prev) => {
-      const next = { ...prev, ...cambios };
+      const next = { ...prev, ...sinConfirmacionVieja(cambios) };
       return prev.es_misma_persona === true && ('nombre' in cambios || 'apellido' in cambios) ? sinRespuestaDeIdentidad(next) : next;
     });
     setErroresServidor((prev) => {

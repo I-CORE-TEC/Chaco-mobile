@@ -9,10 +9,10 @@ import { useToast } from '../context/ToastContext';
 import {
   TEXTO_REINTENTAR_LECTURA, TEXTO_SIN_RED, abrirSesion, buscar, clasificarErrorLlegada, escucharRed, hayConexion, pasoDeBusqueda,
   accionesSinDerivacion, textoDerivadaAOtroEdificio, PRIORIDADES, cargarDerivaciones, cargarDetalleDerivacion, textoDePersonas, tituloDeFamilia,
-  motivoSinAccionesConCaso, preguntaDelCasoAbierto, resolverCasoAbierto, resumenDelCasoAbierto, situacionDelCasoAbierto,
+  motivoSinAccionesConCaso, preguntaDelCasoAbierto, resolverCasoAbierto, resumenDelCasoAbierto, situacionDelCasoAbierto, nuevaClaveSinDocumento, puertasSinDocumentoPendientes,
 } from '../services/emergenciaLlegadas';
 import { DNI_MAXLENGTH_TECLEADO, cleanDigits, tecleadoDniSinBorrar } from '../utils/dni';
-import { SIN_DOCUMENTO_CLAVE, clavePersona } from '../utils/sinDocumento';
+import { clavePersona, esClaveSinDocumento } from '../utils/sinDocumento';
 import { formatDate } from '../utils/dates';
 import { statusTones } from '../theme/statusBadges';
 import { keyboardDismissModeFor } from '../utils/teclado';
@@ -49,7 +49,8 @@ export default function EmergenciaLlegadaBuscarScreen({
   const [sesion, setSesion] = useState(null);
   const [errorSesion, setErrorSesion] = useState('');
   const [sinDocumento, setSinDocumento] = useState(dniInicial !== '' && clavePersona(dniInicial) !== cleanDigits(dniInicial));
-  const [dni, setDni] = useState(dniInicial === SIN_DOCUMENTO_CLAVE ? '' : clavePersona(dniInicial));
+  const [dni, setDni] = useState(esClaveSinDocumento(dniInicial) ? '' : clavePersona(dniInicial));
+  const [pendientes, setPendientes] = useState([]);
   const [buscando, setBuscando] = useState(false);
   const [resultado, setResultado] = useState(null);
   const [errorDni, setErrorDni] = useState([]);
@@ -73,7 +74,7 @@ export default function EmergenciaLlegadaBuscarScreen({
         const abierta = await abrirSesion();
         if (!montado.current) return;
         setSesion(abierta);
-        if (autoBuscar && dniInicial && dniInicial !== SIN_DOCUMENTO_CLAVE && !(esperaInicial > Date.now())) ejecutar(abierta, clavePersona(dniInicial));
+        if (autoBuscar && dniInicial && !esClaveSinDocumento(dniInicial) && !(esperaInicial > Date.now())) ejecutar(abierta, clavePersona(dniInicial));
       } catch (e) {
         if (montado.current) setErrorSesion(e?.message || 'No hay sesión iniciada.');
       }
@@ -266,7 +267,12 @@ export default function EmergenciaLlegadaBuscarScreen({
     setResultado(null);
   };
   // La familia sin documento no se puede buscar: va derecho al formulario de la puerta. Las camas no se saben.
-  const cargarSinDocumento = () => onSinDerivacion?.('ingresar', { dni: SIN_DOCUMENTO_CLAVE, plazas_libres: null, sinBuscar: true });
+  const cargarSinDocumento = (clave = nuevaClaveSinDocumento(), accion = 'ingresar') => (
+    onSinDerivacion?.(accion, { dni: clave, plazas_libres: null, sinBuscar: true }));
+  useEffect(() => {
+    if (!sesion || !sinDocumento) return;
+    puertasSinDocumentoPendientes(sesion, dispositivo.id).then((filas) => { if (montado.current) setPendientes(filas); }).catch(() => {});
+  }, [sesion, sinDocumento, dispositivo?.id]);
 
   const cambiarDni = (texto) => {
     setDni(sinDocumento ? String(texto).toUpperCase() : tecleadoDniSinBorrar(texto));
@@ -365,8 +371,11 @@ export default function EmergenciaLlegadaBuscarScreen({
         ))}
         <CustomButton title={tituloBoton} size="L" iconLeft="search-outline" loading={buscando}
           disabled={!sesion || buscando || resolviendo != null || abriendo != null || esperando || sinRed} onPress={tocarBuscar} />
+        {sinDocumento ? pendientes.map((p) => (
+          <CustomButton key={p.clave} title={`Reintentar: ${p.nombre}`} variant="secondary" iconLeft="refresh-outline" onPress={() => cargarSinDocumento(p.clave, p.accion)} />
+        )) : null}
         {sinDocumento ? <CustomButton title={TITULO_CARGAR_SIN_DOCUMENTO} variant="secondary" iconLeft="person-add-outline"
-          disabled={!sesion || buscando || sinRed} onPress={cargarSinDocumento} /> : null}
+          disabled={!sesion || buscando || sinRed} onPress={() => cargarSinDocumento()} /> : null}
       </View>
 
       {buscando ? <ActivityIndicator color={theme.colors.primary} accessibilityLabel="Buscando a la familia" /> : null}

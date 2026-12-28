@@ -20,7 +20,7 @@ import {
 } from '../utils/fichaEmergencia';
 import { tecleadoDniSinBorrar } from '../utils/dni';
 import SinDocumentoCampos from '../components/SinDocumentoCampos';
-import { esCodigo } from '../utils/sinDocumento';
+import { esCodigo, sinConfirmacionVieja } from '../utils/sinDocumento';
 import { statusTones } from '../theme/statusBadges';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { fontSizes, radii } from '../theme';
@@ -280,7 +280,7 @@ export default function EmergenciaFichaScreen({
     if (lectura || enviandoRef.current) return;
     tocado.current = true;
     avisarCambios(true);
-    setPlano((prev) => limpiarCondicionales({ ...prev, ...cambios }));
+    setPlano((prev) => limpiarCondicionales({ ...prev, ...sinConfirmacionVieja(cambios, null) }));
     setErroresServidor((prev) => {
       const claves = Object.keys(cambios);
       if (!claves.some((clave) => prev[clave])) return prev;
