@@ -16,6 +16,15 @@ const CODIGO = /^[A-Z]{2}\d{2}[A-Z]{2}-\d+$/;
 
 export const esCodigo = (valor) => CODIGO.test(texto(valor).toUpperCase());
 
+// Lo que identifica a la persona en la puerta y en la búsqueda: su DNI, su código o, si llega sin ninguno,
+// esta marca (no viaja al servidor).
+export const SIN_DOCUMENTO_CLAVE = 'SIN-DOCUMENTO';
+export const CODIGO_INVALIDO = 'El código es como MF97BA-1.';
+export const clavePersona = (valor) => {
+  if (valor === SIN_DOCUMENTO_CLAVE) return valor;
+  return esCodigo(valor) ? texto(valor).toUpperCase() : cleanDigits(valor);
+};
+
 // Lo tecleado para buscar a una persona: su DNI (solo dígitos) o su código; vacío si no es ninguno.
 export const documentoBuscado = (valor) => {
   if (esCodigo(valor)) return texto(valor).toUpperCase();

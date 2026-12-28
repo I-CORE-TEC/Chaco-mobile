@@ -44,3 +44,22 @@ test('las provincias son las 24 del catálogo del servidor', async () => {
   assert.ok(PROVINCIAS.includes('Chaco'));
   assert.ok(PROVINCIAS.includes('Ciudad Autónoma de Buenos Aires'));
 });
+
+test('la puerta y la búsqueda identifican por código o por «sin documento» sin confundirlos con un DNI', async () => {
+  const {clavePersona, SIN_DOCUMENTO_CLAVE} = await cargar();
+  assert.equal(clavePersona('30.111.222'), '30111222');
+  assert.equal(clavePersona('mf97ba-1'), 'MF97BA-1');
+  assert.equal(clavePersona(SIN_DOCUMENTO_CLAVE), SIN_DOCUMENTO_CLAVE);
+  assert.equal(clavePersona(''), '');
+});
+
+test('con su código, una persona ya registrada no vuelve a pedir nombre ni dónde nació', async () => {
+  const r = (await setup()).load('../utils/emergencia');
+  const datos = {...r.datosIniciales(), traslado: 'BOMBEROS', adultos_f: 1, direccion: 'Calle 1', sin_documento: true, dni: 'mf97ba-1'};
+  assert.deepEqual(plano(r.validarCaso(datos)), {});
+  const caso = r.datosDelCaso(datos);
+  assert.equal(caso.dni, 'MF97BA-1');
+  assert.ok(!('sin_documento' in caso));
+  assert.deepEqual(Object.keys(r.validarCaso({...datos, sin_documento: true, dni: '30111222', sexo: 'F', nombre: 'a', apellido: 'b',
+    fecha_nacimiento: '01/05/2010', provincia_nacimiento: 'Chaco'})), ['dni']);
+});

@@ -514,7 +514,8 @@ export default function EmergenciaApp({ onCambiarModulo }) {
   // Sin derivación (§13.10): el Formulario 1 de la puerta con lo que dijo la búsqueda.
   const verPuerta = (accion, busqueda) => setPantalla((actual) => ({
     ...actual, vista: 'llegadas_puerta', dni: busqueda?.dni || actual.dni || '', n: (actual.n || 0) + 1,
-    puerta: { accion, plazasLibres: busqueda?.plazas_libres ?? 0, mensaje: busqueda?.mensaje || '',
+    // Sin búsqueda (familia sin documento) no se sabe cuántas camas hay: lo decide el servidor.
+    puerta: { accion, plazasLibres: busqueda?.sinBuscar ? null : busqueda?.plazas_libres ?? 0, mensaje: busqueda?.mensaje || '',
       puedeIngresarIgual: busqueda?.puede_ingresar_igual ?? null, puedeAvisarALaMesa: busqueda?.puede_avisar_a_la_mesa ?? null },
   }));
   const ingresoDirecto = (caso) => {

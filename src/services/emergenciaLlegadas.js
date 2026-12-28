@@ -9,6 +9,7 @@ import {
 import { esSinModulo } from './sinModulo';
 import { CANTIDADES, datosDelCaso, datosIniciales, erroresDelServidor, validarCaso } from '../utils/emergencia';
 import { MENSAJE_DNI_INVALIDO, cleanDigits, isValidDni } from '../utils/dni';
+import { SIN_DOCUMENTO_CLAVE, clavePersona, esCodigo } from '../utils/sinDocumento';
 import { CAMPOS_FICHA, SECCIONES_OPCIONALES, fichaDesdePlano } from '../utils/fichaEmergencia';
 import { hayConexion } from './emergenciaKits';
 import {
@@ -85,6 +86,8 @@ export const normalizarCaso = (caso) => {
     estado: textoPlano(caso.estado),
     prioridad: textoPlano(caso.prioridad),
     total_declarado: entero(caso.total_declarado),
+    // §19: solo si el responsable no tiene documento.
+    ...(textoPlano(caso.codigo_sin_documento) ? { codigo_sin_documento: textoPlano(caso.codigo_sin_documento) } : {}),
   };
 };
 
@@ -499,9 +502,9 @@ const conSesion = async (sesion, pedido, { timeoutMs, campos = [], exigeRed = tr
 // ---- Acciones ----
 // §13.2. Valida el DNI antes de pedir nada (un 400 `dni` igual se muestra en el campo).
 export const buscar = async (sesion, dispositivoId, dni) => {
-  const limpio = cleanDigits(dni);
-  // Se valida lo escrito, no lo limpio: «9000141A» no es 9000141 (#1441).
-  if (validarDni(dni)) {
+  const limpio = clavePersona(dni);
+  // Se valida lo escrito, no lo limpio: «9000141A» no es 9000141 (#1441). El código de quien no tiene documento vale.
+  if (!esCodigo(dni) && validarDni(dni)) {
     throw crearError('VALIDACION_LOCAL', DNI_INVALIDO, { clasificacion: { tipo: 'validacion', mensaje: DNI_INVALIDO, errores: { dni: [DNI_INVALIDO] } } });
   }
   try {
@@ -525,7 +528,7 @@ export const TEXTO_CASO_INCIERTO = 'No se pudo confirmar si quedó registrado. B
 // `uuid_cliente`: si el resultado queda incierto no se reintenta, se busca de nuevo (mientras tanto la mesa pudo
 // derivarla otra vez y un reenvío cancelaría esa derivación). Devuelve { caso, reservadas, faltantes }.
 export const resolverCasoAbierto = async (sesion, dispositivoId, dni, accion) => {
-  const limpio = cleanDigits(dni);
+  const limpio = clavePersona(dni);
   const pedido = accion === 'avisar' ? avisarConCaso : ingresarConCaso;
   try {
     const payload = await conSesion(sesion, (op) => pedido(dispositivoId, limpio, op), { timeoutMs: LIMITES.accionMs, campos: ['plazas'] });
@@ -1237,15 +1240,22 @@ export const TEXTO_AVISAR_INCIERTO = 'No se pudo saber si el aviso llegó. «Rei
 export const TEXTO_REINGRESAR = 'El envío anterior no había llegado al servidor: no se creó ningún caso. Cargá los datos de la familia de nuevo.';
 
 // El Formulario 1 de la puerta empieza con el DNI buscado.
-export const datosDeLaPuerta = (dni = '') => ({ ...datosIniciales(), dni: cleanDigits(dni) });
+const dniQueViaja = (clave) => (clave === SIN_DOCUMENTO_CLAVE ? '' : clave);
+export const datosDeLaPuerta = (dni = '') => {
+  const clave = clavePersona(dni);
+  return { ...datosIniciales(), dni: dniQueViaja(clave), sin_documento: clave === SIN_DOCUMENTO_CLAVE };
+};
 
 // validarCaso (M1) sin lo que en la puerta es opcional: la dirección (vale la del dispositivo) y nombre
 // y apellido (si la persona ya está en el legajo alcanza con el DNI; si no, el back los pide en un 400
 // por campo). El largo de la dirección sí se controla.
 export const validarPuerta = (datos = {}) => {
   const errores = validarCaso({ ...datos, direccion: texto(datos.direccion) || '-' });
-  delete errores.nombre;
-  delete errores.apellido;
+  // Sin documento no hay legajo del que tomar el nombre: se piden.
+  if (datos.sin_documento !== true) {
+    delete errores.nombre;
+    delete errores.apellido;
+  }
   return errores;
 };
 
@@ -1253,6 +1263,7 @@ export const validarPuerta = (datos = {}) => {
 export const CAMPOS_FORMULARIO_PUERTA = [
   'traslado', 'traslado_otro', 'dni', 'nombre', 'apellido', 'fecha_nacimiento', 'telefono', 'documento_extraviado',
   ...CANTIDADES.map((c) => c.clave), 'dependientes', 'mayores_dependientes', 'lactantes',
+  'sexo', 'provincia_nacimiento', 'localidad_nacimiento', 'pais_nacimiento', 'otra_persona',
   'embarazo', 'electrodependiente', 'medicacion_critica', 'mascotas', 'direccion', 'localidad', 'observaciones', 'total',
 ];
 // `persona_registrada` no es un campo: es la persona que ya tiene ese DNI (la pantalla pregunta «¿Es esa persona?»).
@@ -1260,7 +1271,7 @@ export const CAMPOS_PUERTA_400 = [...CAMPOS_FORMULARIO_PUERTA, 'plazas', 'person
 
 const clavePuerta = (owner) => `${PREFIJO_PUERTA}${owner}`;
 const clavePuertaUuid = (owner) => `${PREFIJO_PUERTA_UUID}${owner}`;
-const idPuerta = (dispositivoId, dni) => `${dispositivoId}:${cleanDigits(dni)}`;
+const idPuerta = (dispositivoId, dni) => `${dispositivoId}:${clavePersona(dni)}`;
 const pendienteConDatos = (p) => uuidVigente(p) && !!p.datos && typeof p.datos === 'object'
   && Date.now() - Number(p.guardado_en || 0) < VIDA_BORRADOR_MS;
 const huellaOSinHuella = (dispositivoId, dni) => huellaPuerta(dispositivoId, dni).catch(() => null);
@@ -1278,7 +1289,7 @@ const leerPendiente = async (owner, dispositivoId, dni, huella) => {
 // El envío de la puerta sin resultado para esa familia en ese dispositivo: { accion, uuid, datos }, con
 // `datos: null` si lo tipeado ya se borró (logout, 48 h) y queda solo el uuid; o null.
 export const puertaPendiente = async (sesion, dispositivoId, dni) => {
-  if (!sesion?.owner || !cleanDigits(dni)) return null;
+  if (!sesion?.owner || !clavePersona(dni)) return null;
   const huella = await huellaOSinHuella(dispositivoId, dni);
   const p = await enOrdenGuardado(() => leerPendiente(sesion.owner, dispositivoId, dni, huella));
   return p ? { accion: p.accion, uuid: p.uuid, datos: p.datos } : null;
@@ -1286,7 +1297,7 @@ export const puertaPendiente = async (sesion, dispositivoId, dni) => {
 
 // Se olvida el pendiente de esa familia en ese dispositivo (las dos tiendas). Con `uuid`, solo si es ese.
 export const olvidarPuerta = async (sesion, dispositivoId, dni, uuid = null) => {
-  if (!sesion?.owner || !cleanDigits(dni)) return;
+  if (!sesion?.owner || !clavePersona(dni)) return;
   const huella = await huellaOSinHuella(dispositivoId, dni);
   await enOrdenGuardado(async () => {
     const id = idPuerta(dispositivoId, dni);
@@ -1330,8 +1341,8 @@ const resuelvePuerta = (tipo, nuevo) => tipo === 'validacion' || tipo === 'uuid_
 // Los errores salen con `clasificacion`, `incierto` (queda un envío sin resultado) y `uuid`.
 export const enviarPuerta = async (sesion, dispositivoId, accion, datos = {}, { dni } = {}) => {
   if (!ACCIONES_PUERTA.includes(accion)) throw new Error(`Acción desconocida: ${accion}`);
-  const dniClave = cleanDigits(dni ?? datos.dni);
-  const conDni = { ...datos, dni: dniClave };
+  const dniClave = clavePersona(dni ?? datos.dni);
+  const conDni = { ...datos, dni: dniQueViaja(dniClave), ...(dniClave === SIN_DOCUMENTO_CLAVE ? { sin_documento: true } : {}) };
   const errores = validarPuerta(conDni);
   if (Object.keys(errores).length) throw crearErrorLocal(errores);
   const owner = sesion.owner;
@@ -1388,14 +1399,14 @@ export const enviarPuerta = async (sesion, dispositivoId, accion, datos = {}, { 
 // contesta 400 (el formulario vacío no es válido): no se creó nada, el uuid se olvida y el error sale con
 // `reingresar: true` y TEXTO_REINGRESAR. Mismo resultado y mismas reglas que enviarPuerta.
 export const reintentarPuertaSinDatos = async (sesion, dispositivoId, dni) => {
-  const dniClave = cleanDigits(dni);
+  const dniClave = clavePersona(dni);
   const previo = await puertaPendiente(sesion, dispositivoId, dniClave);
   if (!previo) {
     throw crearError('SIN_PENDIENTE', 'No hay un envío para reintentar.', { clasificacion: { tipo: 'rechazo', mensaje: 'No hay un envío para reintentar.' } });
   }
   const { accion, uuid } = previo;
   try {
-    const r = await mandarPuerta(sesion, dispositivoId, accion, { uuid_cliente: uuid, dni: dniClave }, uuid);
+    const r = await mandarPuerta(sesion, dispositivoId, accion, { uuid_cliente: uuid, dni: dniQueViaja(dniClave) }, uuid);
     await olvidarPuerta(sesion, dispositivoId, dniClave, uuid);
     return r;
   } catch (error) {

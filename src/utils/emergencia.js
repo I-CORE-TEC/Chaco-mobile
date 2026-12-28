@@ -4,7 +4,7 @@
 // devuelve el 400 VALIDACION), así la pantalla muestra igual un error local y uno del servidor.
 import { MENSAJE_DNI_INVALIDO, cleanDigits, dniBienEscrito, isValidDni, normalizeDateText } from '../utils/dni';
 import { errorDeTelefono } from '../utils/telefono';
-import { validarSinDocumento } from '../utils/sinDocumento';
+import { CODIGO_INVALIDO, clavePersona, esCodigo, validarSinDocumento } from '../utils/sinDocumento';
 
 export const MAX_TRASLADO_OTRO = 120;
 export const MAX_DIRECCION = 240;
@@ -238,9 +238,12 @@ export const validarCaso = (datos = {}) => {
     agregar('traslado_otro', `Hasta ${MAX_TRASLADO_OTRO} caracteres.`);
   }
 
-  if (datos.sin_documento === true) {
+  // Con su código ya está en el legajo: no hace falta nada más.
+  const conCodigo = esCodigo(datos.dni);
+  if (datos.sin_documento === true && !conCodigo) {
+    if (texto(datos.dni)) agregar('dni', CODIGO_INVALIDO);
     Object.entries(validarSinDocumento(datos)).forEach(([campo, [mensaje]]) => agregar(campo, mensaje));
-  } else {
+  } else if (!conCodigo) {
     if (!isValidDni(datos.dni)) agregar('dni', MENSAJE_DNI_INVALIDO);
     // «Es esa persona» (400 `persona_registrada`): se manda solo el DNI y el back usa el legajo.
     if (!personaConfirmada(datos.consulta, datos) && datos.es_misma_persona !== true) {
@@ -293,7 +296,7 @@ export const datosDelCaso = (datos = {}) => {
   const caso = {
     traslado: texto(datos.traslado),
     traslado_otro: texto(datos.traslado) === 'OTRA' ? texto(datos.traslado_otro) : '',
-    dni: cleanDigits(datos.dni),
+    dni: esCodigo(datos.dni) ? clavePersona(datos.dni) : cleanDigits(datos.dni),
     nombre: mismaPersona ? '' : texto(datos.nombre),
     apellido: mismaPersona ? '' : texto(datos.apellido),
     fecha_nacimiento: texto(datos.fecha_nacimiento),
@@ -305,7 +308,7 @@ export const datosDelCaso = (datos = {}) => {
     observaciones: texto(datos.observaciones),
   };
   // Sin documento no viaja el DNI (aunque el borrador conserve algo tecleado): lo identifica el código.
-  if (datos.sin_documento === true) {
+  if (datos.sin_documento === true && !esCodigo(datos.dni)) {
     Object.assign(caso, {
       dni: '', documento_extraviado: false, sin_documento: true, sexo: texto(datos.sexo).toUpperCase(),
       provincia_nacimiento: texto(datos.pais_nacimiento) ? '' : texto(datos.provincia_nacimiento),
@@ -473,7 +476,8 @@ export const filtrarLocalidades = (localidades = [], busqueda = '', limite = 8) 
 export const resumenDeFamilia = (datos = {}) => {
   const nombre = [texto(datos.apellido), texto(datos.nombre)].filter(Boolean).join(', ');
   const total = totalDeclarado(datos);
-  const documento = datos.sin_documento === true ? 'Sin documento' : (datos.dni ? `DNI ${cleanDigits(datos.dni)}` : null);
+  const documento = esCodigo(datos.dni) ? clavePersona(datos.dni)
+    : datos.sin_documento === true ? 'Sin documento' : (datos.dni ? `DNI ${cleanDigits(datos.dni)}` : null);
   return [nombre || null, documento,
     total ? `${total} persona${total === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ') || 'Familia sin datos';
 };
