@@ -8,6 +8,7 @@ import CustomButton from '../components/CustomButton';
 import CameraModal from '../components/CameraModal';
 import InterruptorSiNo from '../components/InterruptorSiNo';
 import IdentidadEnConflicto from '../components/IdentidadEnConflicto';
+import SinDocumentoCampos from '../components/SinDocumentoCampos';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import * as ImagePicker from '../services/imagePicker';
@@ -48,6 +49,9 @@ export const TEXTO_NO_ENCONTRADA = 'No figura en la Base de Personas ni en los l
 export const TEXTO_NO_EN_LEGAJO = 'No figura en los legajos de DATAÑACH. Elegí el sexo que figura en el DNI y buscá de nuevo: la buscamos en la Base de Personas. O cargá nombre y apellido para darla de alta.';
 export const TEXTO_AYUDA_BUSQUEDA = 'Buscamos por DNI. El sexo solo se pide si la persona no está en los legajos.';
 const SEXO_TEXTO = { F: 'femenino', M: 'masculino' };
+// El alta sin documento admite X (§19); la búsqueda en la Base de Personas, no.
+const SEXOS_SIN_DOCUMENTO = [...SEXOS, { valor: 'X', titulo: 'X' }];
+const CAMPOS_NACIMIENTO = ['provincia_nacimiento', 'localidad_nacimiento', 'pais_nacimiento', 'otra_persona'];
 
 // Formulario 1 de Emergencia (M1 · Ingreso de familias, contrato §6), en los cuatro bloques del
 // manual. Todo se guarda en el borrador del teléfono (sobrevive a cerrar la app) y «Enviar» lo
@@ -170,6 +174,16 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
     ...(intentado && datos ? validarCaso(datos) : {}),
   };
   const errorDe = (...campos) => campos.flatMap((campo) => errores[campo] || []);
+
+  const cambiarSinDocumento = (valor) => {
+    consultaEnCurso.current += 1;
+    setConsultando(false);
+    setPidioSexo(false);
+    setSugerencias([]);
+    setAvisoConsulta(null);
+    // Ni el DNI tecleado ni lo que se respondió sobre él valen para quien no tiene documento.
+    cambiar({ sin_documento: valor, dni: '', sexo: '', consulta: null, documento_extraviado: false });
+  };
 
   // ---- Identidad ----
   // Busca solo por DNI (#1301). Si no está en los legajos (404 `no_en_legajo`), pide el sexo y la segunda
@@ -471,7 +485,11 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
       if (envio?.estado === 'enviado' && envio.resultado?.ya_tenia_caso === true) {
         showAlert('La familia ya tenía un caso', textoYaTeniaCaso([envio.resultado.numero]), [{ text: 'Entendido' }]);
       } else if (envio?.estado === 'enviado') {
-        showToast({ type: 'success', message: envio.resultado?.numero ? `Familia enviada: caso ${envio.resultado.numero}.` : 'Familia enviada.' });
+        const enviada = envio.resultado?.numero ? `Familia enviada: caso ${envio.resultado.numero}.` : 'Familia enviada.';
+        const codigo = envio.resultado?.codigo_sin_documento;
+        // El código hay que anotarlo: con un cartel que se cierra a mano, no con un aviso que se va.
+        if (codigo) showAlert('Persona sin documento', `${enviada} Su código es ${codigo}.`, [{ text: 'Entendido' }]);
+        else showToast({ type: 'success', message: enviada });
       } else if (envio?.estado === 'error') {
         showToast({ type: 'warning', message: textoDeCode(envio.code, envio.detail) });
       } else {
@@ -625,33 +643,44 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
           </>
         ) : null}
 
-        <Text style={[etiqueta, styles.separado]}>DNI del responsable *</Text>
-        <View style={styles.fila}>
-          <TextInput value={datos.dni} onChangeText={(texto) => cambiar({ dni: tecleadoDniSinBorrar(texto) })} maxLength={DNI_MAXLENGTH_TECLEADO}
-            keyboardType="number-pad" inputMode="numeric" autoComplete="off" accessibilityLabel="DNI del responsable"
-            placeholder="Ej.: 12.345.678" placeholderTextColor={theme.colors.textSoft} style={[...caja(['dni']), styles.flex]} />
-          <CustomButton title="Escanear DNI" variant="secondary" iconLeft="scan-outline" onPress={abrirScanner} />
-        </View>
-        {errorCampo(['dni'])}
-        {personaEnConflicto(erroresServidor) ? (
-          <IdentidadEnConflicto persona={personaEnConflicto(erroresServidor)} deshabilitado={enviando}
-            onMisma={() => decidirIdentidad('misma')} onOtra={() => decidirIdentidad('otra')} onCorregir={corregirDni} />
+        <InterruptorSiNo titulo="No tiene documento" valor={datos.sin_documento === true} onChange={cambiarSinDocumento} />
+        {datos.sin_documento !== true ? (
+          <>
+            <Text style={[etiqueta, styles.separado]}>DNI del responsable *</Text>
+            <View style={styles.fila}>
+              <TextInput value={datos.dni} onChangeText={(texto) => cambiar({ dni: tecleadoDniSinBorrar(texto) })} maxLength={DNI_MAXLENGTH_TECLEADO}
+                keyboardType="number-pad" inputMode="numeric" autoComplete="off" accessibilityLabel="DNI del responsable"
+                placeholder="Ej.: 12.345.678" placeholderTextColor={theme.colors.textSoft} style={[...caja(['dni']), styles.flex]} />
+              <CustomButton title="Escanear DNI" variant="secondary" iconLeft="scan-outline" onPress={abrirScanner} />
+            </View>
+            {errorCampo(['dni'])}
+            {personaEnConflicto(erroresServidor) ? (
+              <IdentidadEnConflicto persona={personaEnConflicto(erroresServidor)} deshabilitado={enviando}
+                onMisma={() => decidirIdentidad('misma')} onOtra={() => decidirIdentidad('otra')} onCorregir={corregirDni} />
+            ) : null}
+            {sugerencias.map((sugerida) => (
+              <Pressable key={String(sugerida.dni)} accessibilityRole="button"
+                accessibilityLabel={`Elegir a ${sugerida.apellido}, ${sugerida.nombre}, DNI ${formatDni(sugerida.dni)}`}
+                onPress={() => elegirSugerencia(sugerida)} style={[styles.sugerida, { borderColor: theme.colors.border }]}>
+                <Text style={[styles.texto, { color: theme.colors.text, fontFamily: typography.medium }]}>
+                  {`${sugerida.apellido}, ${sugerida.nombre} · ${formatDni(sugerida.dni)}`}
+                </Text>
+              </Pressable>
+            ))}
+            {sugerencias.length > 0 && hayMasSugerencias ? <Text style={ayuda}>{TEXTO_HAY_MAS_SUGERENCIAS}</Text> : null}
+            <CustomButton title="Buscar persona" variant="secondary" iconLeft="search-outline" loading={consultando}
+              disabled={consultando} onPress={() => buscarPersona()} />
+            {!pidioSexo && !datos.consulta ? <Text style={ayuda}>{TEXTO_AYUDA_BUSQUEDA}</Text> : null}
+            {avisoConsulta ? aviso(avisoConsulta) : null}
+          </>
         ) : null}
-        {sugerencias.map((sugerida) => (
-          <Pressable key={String(sugerida.dni)} accessibilityRole="button"
-            accessibilityLabel={`Elegir a ${sugerida.apellido}, ${sugerida.nombre}, DNI ${formatDni(sugerida.dni)}`}
-            onPress={() => elegirSugerencia(sugerida)} style={[styles.sugerida, { borderColor: theme.colors.border }]}>
-            <Text style={[styles.texto, { color: theme.colors.text, fontFamily: typography.medium }]}>
-              {`${sugerida.apellido}, ${sugerida.nombre} · ${formatDni(sugerida.dni)}`}
-            </Text>
-          </Pressable>
-        ))}
-        {sugerencias.length > 0 && hayMasSugerencias ? <Text style={ayuda}>{TEXTO_HAY_MAS_SUGERENCIAS}</Text> : null}
-        <CustomButton title="Buscar persona" variant="secondary" iconLeft="search-outline" loading={consultando}
-          disabled={consultando} onPress={() => buscarPersona()} />
-        {!pidioSexo && !datos.consulta ? <Text style={ayuda}>{TEXTO_AYUDA_BUSQUEDA}</Text> : null}
-        {avisoConsulta ? aviso(avisoConsulta) : null}
-        {sexoDelLegajo ? (
+        {datos.sin_documento === true ? (
+          <>
+            <Text style={etiqueta}>Sexo *</Text>
+            {opcionesDe({ nombre: 'Sexo', opciones: SEXOS_SIN_DOCUMENTO, valor: datos.sexo, onElegir: (valor) => cambiar({ sexo: valor }) })}
+            {errorCampo(['sexo'])}
+          </>
+        ) : sexoDelLegajo ? (
           <Text accessibilityLabel="Sexo" style={etiqueta}>{`Sexo: ${SEXO_TEXTO[String(datos.consulta.sexo).toUpperCase()]} (según el legajo)`}</Text>
         ) : (pidioSexo || datos.sexo || datos.consulta) ? (
           <>
@@ -672,11 +701,13 @@ export default function EmergenciaFormulario1Screen({ uuid = null, onTerminar })
         {!confirmada ? <Text style={ayuda}>Si la persona no está en el legajo, con esto se la da de alta.</Text> : null}
         <FechaInput label="Fecha de nacimiento" value={datos.fecha_nacimiento} onSelect={(texto) => cambiar({ fecha_nacimiento: texto })} />
         {errorCampo(['fecha_nacimiento'])}
+        {datos.sin_documento === true ? <SinDocumentoCampos valores={datos} onCambiar={(clave, valor) => cambiar({ [clave]: valor })}
+          errores={Object.fromEntries(CAMPOS_NACIMIENTO.map((clave) => [clave, errorDe(clave)]))} /> : null}
         <Text style={etiqueta}>Teléfono de contacto</Text>
         <TextInput value={datos.telefono} onChangeText={(texto) => cambiar({ telefono: texto })} keyboardType="phone-pad"
           accessibilityLabel="Teléfono de contacto" placeholderTextColor={theme.colors.textSoft} style={caja(['telefono'])} />
         {errorCampo(['telefono'])}
-        {casilla({ clave: 'documento_extraviado', titulo: 'Perdió el documento (sabe el número)' })}
+        {datos.sin_documento !== true ? casilla({ clave: 'documento_extraviado', titulo: 'Perdió el documento (sabe el número)' }) : null}
       </View>
 
       <View style={tarjeta}>

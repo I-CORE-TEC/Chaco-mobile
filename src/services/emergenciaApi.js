@@ -56,6 +56,8 @@ export const CAMPOS_CASO = [
   'dependientes', 'mayores_dependientes', 'lactantes',
   'embarazo', 'electrodependiente', 'medicacion_critica', 'mascotas',
   'direccion', 'localidad', 'latitud', 'longitud', 'precision_m', 'observaciones',
+  // Quien no tiene documento (§19): solo viajan cuando el caso es así.
+  'sin_documento', 'sexo', 'provincia_nacimiento', 'localidad_nacimiento', 'pais_nacimiento', 'otra_persona',
 ];
 export const FOTOS_CASO = ['foto_vivienda', 'foto_acceso'];
 
