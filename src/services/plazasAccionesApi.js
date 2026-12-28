@@ -8,6 +8,7 @@ import { hayRed } from './conectividad';
 import { esSinModulo } from './sinModulo';
 import { erroresDelServidor } from '../utils/emergencia';
 import { MENSAJE_DNI_INVALIDO, dniIngresadoValido } from '../utils/dni';
+import { documentoBuscado, esCodigo } from '../utils/sinDocumento';
 
 export const RUTAS_PLAZAS = {
   motivosEgreso: `${BASE}motivos-egreso/`,
@@ -94,7 +95,7 @@ const soloDigitos = (valor) => String(valor ?? '').replace(/\D/g, '');
 export const cuerpoAccionPlaza = (accion, { dni, hasta, motivo } = {}) => {
   const body = {};
   if (accion === 'reservar' || accion === 'prestar') {
-    body.dni = soloDigitos(dni);
+    body.dni = documentoBuscado(dni) || soloDigitos(dni);
     const limite = hastaIso(hasta);
     if (limite) body.hasta = limite;
     if (presente(motivo)) body.motivo = texto(motivo);
@@ -130,7 +131,7 @@ export const validarCambioPlaza = ({ plaza_id, motivo } = {}, { motivoOpcional =
 export const validarAccionPlaza = (accion, { dni, hasta, motivo } = {}) => {
   const errores = {};
   if (accion === 'reservar' || accion === 'prestar') {
-    if (!dniIngresadoValido(dni)) errores.dni = [MENSAJE_DNI_INVALIDO];
+    if (!esCodigo(dni) && !dniIngresadoValido(dni)) errores.dni = [MENSAJE_DNI_INVALIDO];
     if (accion === 'prestar' && !presente(hasta)) errores.hasta = ['El préstamo necesita fecha «Hasta».'];
     if (presente(hasta)) {
       try {

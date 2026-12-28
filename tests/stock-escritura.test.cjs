@@ -285,6 +285,7 @@ async function montar(pantalla, props, {r, s}) {
     'utils/dates': {formatDate: v => String(v).slice(0, 10)},
     'utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
     'utils/dni': {DNI_MAXLENGTH_TECLEADO: 12},
+    'utils/sinDocumento': {esCodigo: (valor) => /^[A-Za-z]{2}\d{2}[A-Za-z]{2}-\d+$/.test(String(valor).trim()), rotuloDocumento: (dni) => `DNI ${dni}`},
     'services/stockApi': s,
   };
   const Pantalla = cargarModulo(path.join(src, 'screens', pantalla + '.js'), mocks).default;

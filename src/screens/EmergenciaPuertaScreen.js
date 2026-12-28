@@ -6,6 +6,7 @@ import InterruptorSiNo from '../components/InterruptorSiNo';
 import FechaInput from '../components/FechaInput';
 import CustomButton from '../components/CustomButton';
 import IdentidadEnConflicto from '../components/IdentidadEnConflicto';
+import SinDocumentoCampos from '../components/SinDocumentoCampos';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -15,6 +16,7 @@ import {
 import { consultarPersona } from '../services/emergenciaApi';
 import { DECEASED_MESSAGE, identityFailure } from '../services/identityLookup';
 import { cleanDigits, normalizeDateText } from '../utils/dni';
+import { TEXTO_CODIGO_PENDIENTE, clavePersona, esClaveSinDocumento, esCodigo, sinConfirmacionVieja } from '../utils/sinDocumento';
 import {
   ASISTENCIA, AVISOS, CANTIDADES, MAX_DIRECCION, MAX_TRASLADO_OTRO, SEXOS, TRASLADOS, aCantidad, asistenciaVisible, listaDeErrores, personaEnConflicto, resolverIdentidad, sinRespuestaDeIdentidad, textoDeOcultos, topesAsistencia, totalDeclarado,
 } from '../utils/emergencia';
@@ -29,6 +31,8 @@ export const TEXTO_NO_ENCONTRADA_PUERTA = 'No figura en la Base de Personas ni e
 export const TEXTO_SIN_RED_CONSULTA_PUERTA = 'Sin conexión: no se pudo buscar a la persona. Cargá nombre y apellido.';
 export const TEXTO_AYUDA_PERSONA = 'Al abrir buscamos el DNI en los legajos de DATAÑACH y completamos lo que figure (se puede corregir). Si no figura, elegí el sexo para buscarla también en la Base de Personas, o cargá nombre y apellido: el servidor los pide para darla de alta.';
 export const TEXTO_DNI_FIJO = 'Es el DNI que buscaste. Para otra persona, volvé y buscá de nuevo.';
+const SEXOS_SIN_DOCUMENTO = [...SEXOS, { valor: 'X', titulo: 'X' }];
+const CAMPOS_NACIMIENTO = ['provincia_nacimiento', 'localidad_nacimiento', 'pais_nacimiento', 'otra_persona'];
 const ESTADOS_TRAS_INGRESO = {
   ALOJADO: 'la familia ya figura alojada',
   CERRADO: 'el caso ya está cerrado',
@@ -41,7 +45,7 @@ const ACCIONES = {
   ingresar: {
     titulo: 'Ingresar igual',
     icono: 'enter-outline',
-    ayuda: (camas) => `La familia entra sin pasar por la mesa: se crea el caso con el ingreso en curso y se reservan hasta ${camas === 1 ? '1 cama libre' : `${camas} camas libres`}. Después se confirma a cada persona.`,
+    ayuda: (camas) => `La familia entra sin pasar por la mesa: se crea el caso con el ingreso en curso y se reservan ${camas == null ? 'las camas libres que haya' : `hasta ${camas === 1 ? '1 cama libre' : `${camas} camas libres`}`}. Después se confirma a cada persona.`,
     pregunta: (total) => `Se crea el caso de ${total === 1 ? '1 persona' : `${total} personas`} con el ingreso en curso y se reservan las camas libres que alcancen. No se puede deshacer desde la app.`,
   },
   avisar: {
@@ -74,14 +78,19 @@ export default function EmergenciaPuertaScreen({
 }) {
   const { theme, typography } = useTheme();
   const { showAlert, showToast } = useToast();
+  // La persona buscada: su DNI, su código, o nada porque no tiene documento (§19).
+  const clave = clavePersona(dni);
+  const sinDocumento = esClaveSinDocumento(clave);
+  const conCodigo = esCodigo(clave);
+  const camasConocidas = plazasLibres != null;
   const [sesion, setSesion] = useState(null);
   const [errorSesion, setErrorSesion] = useState('');
   const [cargando, setCargando] = useState(true);
   const [datos, setDatos] = useState(() => datosDeLaPuerta(dni));
-  const [accion, setAccion] = useState(accionInicial === 'avisar' || plazasLibres < 1 || puedeIngresarIgual === false ? 'avisar' : 'ingresar');
+  const [accion, setAccion] = useState(accionInicial === 'avisar' || (camasConocidas && plazasLibres < 1) || puedeIngresarIgual === false ? 'avisar' : 'ingresar');
   const [pendiente, setPendiente] = useState(null);
   const [sinDatos, setSinDatos] = useState(false);
-  const [sinCamas, setSinCamas] = useState(plazasLibres < 1);
+  const [sinCamas, setSinCamas] = useState(camasConocidas && plazasLibres < 1);
   const [enviando, setEnviando] = useState(false);
   const [falla, setFalla] = useState(null);
   const [sinRed, setSinRed] = useState(false);
@@ -125,7 +134,7 @@ export default function EmergenciaPuertaScreen({
         }
         setPendiente(previo.accion);
         setAccion(previo.accion);
-        if (previo.datos) setDatos({ ...datosDeLaPuerta(dni), responsable_aparte: false, ...previo.datos, dni: cleanDigits(dni) });
+        if (previo.datos) setDatos({ ...datosDeLaPuerta(dni), responsable_aparte: false, ...previo.datos, dni: datosDeLaPuerta(dni).dni });
         else setSinDatos(true);
       } catch (e) {
         if (montado.current) setErrorSesion(e?.message || 'No hay sesión iniciada.');
@@ -169,7 +178,7 @@ export default function EmergenciaPuertaScreen({
     if (fijo) return;
     setTocado(true);
     setDatos((prev) => {
-      const next = { ...prev, ...cambios };
+      const next = { ...prev, ...sinConfirmacionVieja(cambios) };
       return prev.es_misma_persona === true && ('nombre' in cambios || 'apellido' in cambios) ? sinRespuestaDeIdentidad(next) : next;
     });
     setErroresServidor((prev) => {
@@ -187,7 +196,8 @@ export default function EmergenciaPuertaScreen({
   // sigue a mano). Con `sexo` F/M: legajos y Base de Personas, como en el Formulario 1. Solo completa
   // si nombre y apellido siguen vacíos (lo tipeado no se pisa; solo «Buscar persona» reemplaza) y no toca nada con un envío en curso o pendiente.
   const consultar = async ({ automatica = false, reemplazar = false, sexo: sexoElegido } = {}) => {
-    if (fijoRef.current || enviandoRef.current || !sesionRef.current) return;
+    // La búsqueda de identidad es por DNI.
+    if (sinDocumento || conCodigo || fijoRef.current || enviandoRef.current || !sesionRef.current) return;
     const sexo = String(sexoElegido ?? datosRef.current?.sexo ?? '').toUpperCase();
     const conSexo = sexo === 'F' || sexo === 'M';
     if (!await hayConexion()) {
@@ -279,7 +289,8 @@ export default function EmergenciaPuertaScreen({
         }
         onIngresado?.(r.caso, r);
       } else {
-        showAlert('Aviso enviado', `La mesa tiene el caso${r.caso?.numero ? ` ${r.caso.numero}` : ''} con la marca «En la puerta». Cuando lo derive, buscá a la familia de nuevo.`, [{ text: 'Entendido' }]);
+        const codigo = r.caso?.codigo_sin_documento;
+        showAlert('Aviso enviado', `La mesa tiene el caso${r.caso?.numero ? ` ${r.caso.numero}` : ''} con la marca «En la puerta». Cuando lo derive, buscá a la familia de nuevo.${codigo ? ` Su código es ${codigo}: con ese se la busca.` : ''}`, [{ text: 'Entendido' }]);
         onAvisado?.(r);
       }
     } catch (e) {
@@ -457,7 +468,7 @@ export default function EmergenciaPuertaScreen({
       {sinRed ? avisoDe('warning', TEXTO_SIN_RED, 'cloud-offline-outline') : null}
 
       <View style={tarjeta}>
-        <Text accessibilityRole="header" style={tituloSeccion}>{`Sin derivación · DNI ${cleanDigits(dni)}`}</Text>
+        <Text accessibilityRole="header" style={tituloSeccion}>{`Sin derivación · ${sinDocumento ? 'Sin documento' : conCodigo ? clave : `DNI ${clave}`}`}</Text>
         {mensaje ? avisoDe('info', mensaje) : null}
         <Text style={ayuda}>{ACCIONES[accion].ayuda(plazasLibres)}</Text>
         {sinCamas && pendiente !== 'ingresar' ? avisoDe('warning', TEXTO_SIN_CAMAS, 'bed-outline') : null}
@@ -492,19 +503,27 @@ export default function EmergenciaPuertaScreen({
           </>
         ) : null}
 
-        <Text style={[etiqueta, styles.separado]}>DNI del responsable *</Text>
-        <TextInput value={cleanDigits(dni)} editable={false} accessibilityLabel="DNI del responsable" accessibilityHint={TEXTO_DNI_FIJO}
-          style={caja(['dni'])} />
-        <Text style={ayuda}>{TEXTO_DNI_FIJO}</Text>
-        {errorCampo(['dni'])}
+        {sinDocumento ? (
+          <Text style={[etiqueta, styles.separado]}>{`El responsable no tiene documento. ${TEXTO_CODIGO_PENDIENTE}`}</Text>
+        ) : conCodigo ? (
+          <Text style={[etiqueta, styles.separado]}>{`Código del responsable: ${clave}`}</Text>
+        ) : (
+          <>
+            <Text style={[etiqueta, styles.separado]}>DNI del responsable *</Text>
+            <TextInput value={cleanDigits(dni)} editable={false} accessibilityLabel="DNI del responsable" accessibilityHint={TEXTO_DNI_FIJO}
+              style={caja(['dni'])} />
+            <Text style={ayuda}>{TEXTO_DNI_FIJO}</Text>
+            {errorCampo(['dni'])}
+          </>
+        )}
         {personaEnConflicto(erroresServidor) ? (
           <IdentidadEnConflicto persona={personaEnConflicto(erroresServidor)} deshabilitado={enviando || !sesion || esperando}
             onMisma={() => decidirIdentidad('misma')} onOtra={() => decidirIdentidad('otra')} onCancelar={sinPersonaRegistrada} />
         ) : null}
         {/* Solo para la pantalla (no viaja): con «Masculino» no se ofrece «Embarazo» para el responsable. */}
-        <Text style={etiqueta}>Sexo (como figura en el DNI, opcional)</Text>
+        <Text style={etiqueta}>{sinDocumento ? 'Sexo *' : 'Sexo (como figura en el DNI, opcional)'}</Text>
         <View style={styles.opciones} accessibilityRole="radiogroup" accessibilityLabel="Sexo">
-          {SEXOS.map((opcion) => {
+          {(sinDocumento ? SEXOS_SIN_DOCUMENTO : SEXOS).map((opcion) => {
             const elegida = datos.sexo === opcion.valor;
             return (
               <Pressable key={opcion.valor} accessibilityRole="radio" accessibilityState={{ selected: elegida, checked: elegida, disabled: fijo }}
@@ -516,8 +535,9 @@ export default function EmergenciaPuertaScreen({
             );
           })}
         </View>
-        <CustomButton title="Buscar persona" variant="secondary" iconLeft="search-outline" disabled={fijo || !!consultando || !sesion}
-          onPress={() => consultar({ reemplazar: true })} />
+        {errorCampo(['sexo'])}
+        {sinDocumento || conCodigo ? null : <CustomButton title="Buscar persona" variant="secondary" iconLeft="search-outline" disabled={fijo || !!consultando || !sesion}
+          onPress={() => consultar({ reemplazar: true })} />}
         {consultando ? (
           <View style={styles.buscando}>
             <ActivityIndicator color={theme.colors.primary} accessibilityLabel="Buscando a la persona" />
@@ -535,14 +555,16 @@ export default function EmergenciaPuertaScreen({
         <TextInput value={datos.apellido} editable={!fijo} onChangeText={(t) => cambiar({ apellido: t })} autoCapitalize="words"
           accessibilityLabel="Apellido" placeholderTextColor={theme.colors.textSoft} style={caja(['apellido'])} />
         {errorCampo(['apellido'])}
-        <Text style={ayuda}>{TEXTO_AYUDA_PERSONA}</Text>
+        {sinDocumento || conCodigo ? null : <Text style={ayuda}>{TEXTO_AYUDA_PERSONA}</Text>}
         <FechaInput label="Fecha de nacimiento" value={datos.fecha_nacimiento} disabled={fijo} onSelect={(t) => cambiar({ fecha_nacimiento: t })} />
         {errorCampo(['fecha_nacimiento'])}
+        {sinDocumento ? <SinDocumentoCampos valores={datos} onCambiar={(campo, valor) => cambiar({ [campo]: valor })} deshabilitado={fijo}
+          errores={Object.fromEntries(CAMPOS_NACIMIENTO.map((campo) => [campo, errores[campo]]))} /> : null}
         <Text style={etiqueta}>Teléfono de contacto</Text>
         <TextInput value={datos.telefono} editable={!fijo} onChangeText={(t) => cambiar({ telefono: t })} keyboardType="phone-pad"
           accessibilityLabel="Teléfono de contacto" placeholderTextColor={theme.colors.textSoft} style={caja(['telefono'])} />
         {errorCampo(['telefono'])}
-        {casilla({ clave: 'documento_extraviado', titulo: 'Perdió el documento (sabe el número)' })}
+        {sinDocumento || conCodigo ? null : casilla({ clave: 'documento_extraviado', titulo: 'Perdió el documento (sabe el número)' })}
       </View>
 
       <View style={tarjeta}>

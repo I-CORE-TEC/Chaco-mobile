@@ -46,6 +46,14 @@ function loadScreen(relative, mocks, extra = {}) {
       // El interruptor es un componente real y compartido: se carga con los mismos mocks que la pantalla.
       if (name === '../components/InterruptorSiNo' && !mocks[name]) mocks[name] = {__esModule: true, default: loadScreen('src/components/InterruptorSiNo.js', mocks)};
       if (name === '../components/IdentidadEnConflicto' && !mocks[name]) mocks[name] = {__esModule: true, default: loadScreen('src/components/IdentidadEnConflicto.js', mocks)};
+      if (name === '../components/SinDocumentoCampos' && !mocks[name]) {
+        mocks[name] = {__esModule: true, default: loadScreen('src/components/SinDocumentoCampos.js', {...mocks,
+          './InterruptorSiNo': {__esModule: true, default: loadScreen('src/components/InterruptorSiNo.js', mocks)},
+          './FormInput': mocks['../components/FormInput'],
+          './formulario/CampoCatalogo': {__esModule: true, default: ({field, value, onChange}) => React.createElement('TextInput',
+            {accessibilityLabel: field.etiqueta, value: String(value ?? ''), onChangeText: onChange})},
+        })};
+      }
       assert.ok(mocks[name], 'Missing screen mock: ' + name);
       return mocks[name];
     }, module, module.exports);
@@ -131,6 +139,7 @@ async function entorno(rutas) {
     '../components/FechaInput': {__esModule: true, default: 'FechaInput'},
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
     '../utils/dni': runtime.load('../utils/dni'),
+    '../utils/sinDocumento': runtime.load('../utils/sinDocumento'),
     '../utils/emergencia': runtime.load('../utils/emergencia'),
     '../utils/cantidad': runtime.load('../utils/cantidad'),
     '../services/emergenciaLlegadas': llegadas,
@@ -1254,5 +1263,25 @@ test('EmergenciaApp (Atrás): con un envío pendiente en la puerta, el texto de 
     await ui.hacer(() => ui.pantallas.atras.alAtras());
     const texto = ui.alerts.at(-1)[1];
     assert.ok(/sin resultado/.test(texto) && /guardado en este teléfono/.test(texto) && !/se pierde/.test(texto), texto);
+  } finally { await ui.close(); }
+});
+
+test('Puerta sin documento: no muestra DNI, pide sexo, fecha y nacimiento, y viaja sin DNI', async () => {
+  const ui = await montarPuerta(() => response(201, INGRESO), {plazasLibres: null, props: {dni: 'SIN-DOCUMENTO'}});
+  try {
+    assert.ok(ui.labels().includes('Sin derivación · Sin documento'));
+    assert.ok(!ui.input('DNI del responsable'));
+    assert.deepEqual(ui.titulos(), ['Ingresar igual', 'Avisar a la mesa'], 'sin saber las camas se ofrecen las dos');
+    await ui.llenar();
+    await ui.escribir('Nombre', 'Rosa');
+    await ui.escribir('Apellido', 'Benitez');
+    await ui.press('Sexo: Femenino');
+    await renderer.act(async () => { ui.tree.root.findByType('FechaInput').props.onSelect('02/03/1984'); });
+    await ui.escribir('Provincia de nacimiento', 'Chaco');
+    await ui.pressButton('Ingresar igual');
+    await ui.aceptarAlerta('Ingresar igual');
+    const [post] = posts(ui.calls);
+    assert.deepEqual([post.body.sin_documento, post.body.dni, post.body.sexo, post.body.provincia_nacimiento],
+      [true, undefined, 'F', 'Chaco']);
   } finally { await ui.close(); }
 });

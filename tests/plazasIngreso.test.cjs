@@ -68,7 +68,9 @@ async function render(Screen, props) {
     assert.ok(found, 'Missing FechaInput');
     await renderer.act(async () => { found.props.onSelect(valor); });
   };
-  return {tree, labels, press, botones, button, pressButton, input, escribir, fecha, close: async () => renderer.act(async () => tree.unmount())};
+  const all = tipo => tree.root.findAllByType(tipo);
+  const interactuar = async (accion) => renderer.act(async () => { await accion(); await esperar(5); });
+  return {tree, all, interactuar, labels, press, botones, button, pressButton, input, escribir, fecha, close: async () => renderer.act(async () => tree.unmount())};
 }
 
 // Con el renderizador real de las inspecciones salvo el dibujo de cada campo (que usa iconos y el selector de fechas):
@@ -104,6 +106,7 @@ async function entorno(rutas) {
     '../components/CameraModal': {__esModule: true, default: 'CameraModal'},
     '../services/imagePicker': {requestCameraPermissionsAsync: async () => ({granted: permisoCamara.concedido})},
     '../components/FechaInput': {__esModule: true, default: 'FechaInput'},
+    '../components/InterruptorSiNo': {__esModule: true, default: 'InterruptorSiNo'},
     '../components/formulario/CampoFormulario': {__esModule: true, default: CampoStub},
     '../components/formulario/GrupoFormulario': {__esModule: true, default: GrupoReal},
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
@@ -111,8 +114,12 @@ async function entorno(rutas) {
     '../services/plazasAccionesApi': acciones,
     '../services/plazasIngresoApi': servicio,
     '../services/definicionFormulario': runtime.load('./definicionFormulario'),
-    '../services/plazasApi': runtime.load('./plazasApi'),
+    '../utils/sinDocumento': runtime.load('../utils/sinDocumento'),
   };
+  mocks['../components/SinDocumentoCampos'] = {__esModule: true, default: loadScreen('src/components/SinDocumentoCampos.js', {
+    ...mocks, './InterruptorSiNo': {__esModule: true, default: 'InterruptorSiNo'}, './FormInput': {__esModule: true, default: native.TextInput},
+    './formulario/CampoCatalogo': {__esModule: true, default: CampoStub},
+  })};
   return {runtime, calls, toasts, alerts, acciones, servicio, mocks};
 }
 
@@ -677,5 +684,73 @@ test('Escanear DNI: cambiar el DNI después de escanear descarta la precarga del
     assert.equal(ui.input('Nombre').props.value, '', 'el alta nueva no arrastra lo leído');
     assert.equal(ui.input('Apellido').props.value, '');
     assert.equal(ui.tree.root.findAllByType('FechaInput')[0].props.value, '');
+  } finally { await ui.close(); }
+});
+
+test('sin documento: el alta valida dónde nació en lugar del DNI y el cuerpo viaja sin él', async () => {
+  const servicio = (await setup()).load('plazasIngresoApi');
+  const datos = {sin_documento: true, dni: '', nombre: 'Ana', apellido: 'Paz', sexo: 'f', fecha_nacimiento: '01/05/2010'};
+  assert.deepEqual(Object.keys(servicio.validarPersonaNueva(datos)), ['provincia_nacimiento']);
+  const completo = {...datos, provincia_nacimiento: 'Chaco'};
+  assert.deepEqual(plano(servicio.validarPersonaNueva(completo)), {});
+  assert.deepEqual(plano(servicio.cuerpoIngreso({plazaId: 4, personaNueva: completo}).persona_nueva), {
+    dni: '', nombre: 'Ana', apellido: 'Paz', sin_documento: true, sexo: 'F', fecha_nacimiento: '2010-05-01',
+    provincia_nacimiento: 'Chaco', localidad_nacimiento: '', pais_nacimiento: '', otra_persona: false,
+  });
+});
+
+test('la búsqueda manda el código de quien no tiene documento', async () => {
+  const runtime = await setup();
+  const urls = [];
+  runtime.setFetch(async (url) => { urls.push(String(url)); return response(200, {encontrada: false}); });
+  const servicio = runtime.load('plazasIngresoApi');
+  await servicio.buscarPersonaIngreso(3, 'mf97ba-1');
+  await servicio.buscarPersonaIngreso(3, '40.111.222');
+  assert.deepEqual(urls.map((u) => u.split('?')[1]), ['dni=MF97BA-1', 'dni=40111222']);
+});
+
+test('No tiene documento: se da de alta sin DNI y, si hay un legajo parecido, pide confirmar que es otra persona', async () => {
+  let envios = 0;
+  const ui = await montar({'POST /api/emergencia/dispositivos/7/ingresar/': () => (envios++ === 0
+    ? response(400, {code: 'VALIDACION', otra_persona: ['Puede que ya tenga legajo (mismo apellido y fecha de nacimiento).']})
+    : response(201, {ok: true, estadia_id: 231, mapa: MAPA}))});
+  try {
+    const interruptor = (titulo) => ui.all('InterruptorSiNo').find(n => n.props.titulo === titulo);
+    await ui.interactuar(() => interruptor('No tiene documento').props.onChange(true));
+    assert.ok(!ui.input('DNI de la persona'), 'sin documento no se pide el DNI');
+    assert.ok(!interruptor('Es otra persona'), 'todavía no hay parecido');
+    await ui.escribir('Nombre', 'Ana');
+    await ui.escribir('Apellido', 'Paz');
+    await ui.press('Sexo: Femenino');
+    await ui.fecha('01/05/2010');
+    await ui.escribir('Provincia de nacimiento', 'Chaco');
+    await ui.pressButton('Continuar');
+    await ui.pressButton('Ingresar persona');
+    await confirmar(ui.alerts, 'Ingresar persona');
+    assert.ok(ui.labels().some(l => l.startsWith('Puede que ya tenga legajo')), 'vuelve al alta con el aviso');
+    await ui.interactuar(() => interruptor('Es otra persona').props.onChange(true));
+    await ui.pressButton('Continuar');
+    await ui.pressButton('Ingresar persona');
+    await confirmar(ui.alerts, 'Ingresar persona');
+    const ultimo = ui.calls.filter(c => c.method === 'POST').pop().body.persona_nueva;
+    assert.equal(ultimo.dni, '');
+    assert.equal(ultimo.sin_documento, true);
+    assert.equal(ultimo.otra_persona, true);
+    assert.deepEqual(ui.listos, [MAPA]);
+  } finally { await ui.close(); }
+});
+
+test('No tiene documento: al apagar y prender no queda nada de la persona anterior; un código sin buscar no deja seguir', async () => {
+  const ui = await montar({});
+  try {
+    const interruptor = (titulo) => ui.all('InterruptorSiNo').find(n => n.props.titulo === titulo);
+    const prender = (v) => ui.interactuar(() => interruptor('No tiene documento').props.onChange(v));
+    await prender(true);
+    await ui.escribir('Nombre', 'Ana');
+    await prender(false);
+    await prender(true);
+    assert.equal(ui.input('Nombre').props.value, '');
+    await ui.escribir('Código de la persona', 'MF97BA-1');
+    assert.ok(!ui.all('CustomButton').some(n => n.props.title === 'Continuar'), 'primero hay que buscar el código');
   } finally { await ui.close(); }
 });

@@ -45,6 +45,14 @@ function loadScreen(relative, mocks, extra = {}) {
       // El interruptor es un componente real y compartido: se carga con los mismos mocks que la pantalla.
       if (name === '../components/InterruptorSiNo' && !mocks[name]) mocks[name] = {__esModule: true, default: loadScreen('src/components/InterruptorSiNo.js', mocks)};
       if (name === '../components/IdentidadEnConflicto' && !mocks[name]) mocks[name] = {__esModule: true, default: loadScreen('src/components/IdentidadEnConflicto.js', mocks)};
+      if (name === '../components/SinDocumentoCampos' && !mocks[name]) {
+        mocks[name] = {__esModule: true, default: loadScreen('src/components/SinDocumentoCampos.js', {...mocks,
+          './InterruptorSiNo': {__esModule: true, default: loadScreen('src/components/InterruptorSiNo.js', mocks)},
+          './FormInput': mocks['../components/FormInput'],
+          './formulario/CampoCatalogo': {__esModule: true, default: ({field, value, onChange}) => React.createElement('TextInput',
+            {accessibilityLabel: field.etiqueta, value: String(value ?? ''), onChangeText: onChange})},
+        })};
+      }
       assert.ok(mocks[name], 'Missing screen mock: ' + name);
       return mocks[name];
     }, module, module.exports);
@@ -153,6 +161,7 @@ async function entorno(rutas) {
     '../components/FechaInput': {__esModule: true, default: 'FechaInput'},
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
     '../utils/dni': runtime.load('../utils/dni'),
+    '../utils/sinDocumento': runtime.load('../utils/sinDocumento'),
     '../utils/fichaEmergencia': runtime.load('../utils/fichaEmergencia'),
     '../services/emergenciaLlegadas': llegadas,
   };

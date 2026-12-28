@@ -45,6 +45,15 @@ function loadScreen(relative, mocks, timers = {}) {
       // El interruptor es un componente real y compartido: se carga con los mismos mocks que la pantalla.
       if (name === '../components/InterruptorSiNo' && !mocks[name]) mocks[name] = {__esModule: true, default: loadScreen('src/components/InterruptorSiNo.js', mocks)};
       if (name === '../components/IdentidadEnConflicto' && !mocks[name]) mocks[name] = {__esModule: true, default: loadScreen('src/components/IdentidadEnConflicto.js', mocks)};
+      if (name === '../components/SinDocumentoCampos' && !mocks[name]) {
+        mocks[name] = {__esModule: true, default: loadScreen('src/components/SinDocumentoCampos.js', {...mocks,
+          './InterruptorSiNo': {__esModule: true, default: loadScreen('src/components/InterruptorSiNo.js', mocks)},
+          './FormInput': mocks['../components/FormInput'],
+          './formulario/CampoCatalogo': {__esModule: true, default: ({field, value, onChange}) => React.createElement('TextInput',
+            {accessibilityLabel: field.etiqueta, value: String(value ?? ''), onChangeText: onChange})},
+          '../utils/sinDocumento': {PROVINCIAS: ['Chaco'], TEXTO_CODIGO_PENDIENTE: 'El código se genera al enviar.'},
+        })};
+      }
       assert.ok(mocks[name], 'Missing screen mock: ' + name);
       return mocks[name];
     }, module, module.exports);
@@ -96,6 +105,7 @@ async function baseMocks() {
     '../utils/emergencia': runtime.load('../utils/emergencia'),
     '../utils/cantidad': runtime.load('../utils/cantidad'),
     '../utils/dni': runtime.load('../utils/dni'),
+    '../utils/sinDocumento': runtime.load('../utils/sinDocumento'),
     '../utils/dates': runtime.dates,
     '../services/identityLookup': runtime.identity,
   }};
@@ -1296,5 +1306,38 @@ test('EmergenciaApp (barra inferior): Inicio y Cuenta; la barra respeta la misma
     await hacer(() => ui.pantallas.inicio.onAbrir({clave: 'kits', titulo: 'Recepción de kits'}));
     await hacer(() => barra().onTabPress('inicio'));
     assert.equal(banner().props.title, 'Hola, Ana');
+  } finally { await ui.close(); }
+});
+
+test('Formulario 1: quien ya tiene código lo carga y alcanza con eso', async () => {
+  const ui = await montarFormulario({encolar: async () => ({envio: {estado: 'enviado', resultado: {numero: 'E-13'}}})});
+  try {
+    await ui.press('Traslado: Bomberos');
+    await ui.press('No tiene documento');
+    await ui.escribir('Código sin documento', 'be84ch-1');
+    await ui.escribir('Dirección o referencia', 'Calle 1');
+    await ui.pressButton('Enviar');
+    assert.equal(ui.cola.calls.encolados.length, 1);
+  } finally { await ui.close(); }
+});
+
+test('Formulario 1: sin documento no pide DNI, pide dónde nació y muestra el código que devuelve el servidor', async () => {
+  const ui = await montarFormulario({encolar: async () => ({envio: {estado: 'enviado', resultado: {numero: 'E-12', codigo_sin_documento: 'BE84CH-1'}}})});
+  try {
+    await ui.press('Traslado: Bomberos');
+    await ui.press('No tiene documento');
+    assert.ok(!ui.input('DNI del responsable'), 'sin documento no hay campo de DNI');
+    await ui.press('Sexo: Femenino');
+    await ui.escribir('Nombre', 'Rosa');
+    await ui.escribir('Apellido', 'Benitez');
+    await ui.escribir('Dirección o referencia', 'Calle 1');
+    await ui.pressButton('Enviar');
+    assert.equal(ui.cola.calls.encolados.length, 0);
+    assert.ok(ui.labels().includes('• Provincia de nacimiento: Elegí la provincia o escribí el otro país.'));
+    await renderer.act(async () => { ui.tree.root.findByType('FechaInput').props.onSelect('02/03/1984'); });
+    await ui.escribir('Provincia de nacimiento', 'Chaco');
+    await ui.pressButton('Enviar');
+    assert.equal(ui.cola.calls.encolados.length, 1);
+    assert.equal(ui.alerts.at(-1)[1], 'Familia enviada: caso E-12. Su código es BE84CH-1.');
   } finally { await ui.close(); }
 });

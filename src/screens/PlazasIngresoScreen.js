@@ -4,6 +4,8 @@ import TextInput from '../components/FormInput';
 import CustomButton from '../components/CustomButton';
 import CameraModal from '../components/CameraModal';
 import FechaInput from '../components/FechaInput';
+import InterruptorSiNo from '../components/InterruptorSiNo';
+import SinDocumentoCampos from '../components/SinDocumentoCampos';
 import CampoFormulario from '../components/formulario/CampoFormulario';
 import GrupoFormulario from '../components/formulario/GrupoFormulario';
 import { useTheme } from '../context/ThemeContext';
@@ -15,9 +17,9 @@ import {
   TEXTO_SIN_PERMISO_ALTA, normalizarBusquedaPersona, MENSAJE_DNI_INVALIDO, dniIngresadoValido, respuestasDeIngreso, validarPersonaNueva, vistaDePersona,
 } from '../services/plazasIngresoApi';
 import { evaluarDiseno, problemasDeLaCarga } from '../services/definicionFormulario';
-import { dniConPuntos } from '../services/plazasApi';
 import { DNI_MAXLENGTH_TECLEADO } from '../utils/dni';
 import { keyboardDismissModeFor } from '../utils/teclado';
+import { documentoBuscado, rotuloDocumento, sinConfirmacionVieja } from '../utils/sinDocumento';
 import { fontSizes, radii } from '../theme';
 
 // Solo informa al padre: un error de su callback no corta la pantalla.
@@ -29,8 +31,9 @@ const avisar = (fn, valor) => {
   }
 };
 
-const CAMPOS_ALTA = ['dni', 'nombre', 'apellido', 'sexo', 'fecha_nacimiento'];
-const dniValido = dniIngresadoValido;
+const CAMPOS_ALTA = ['dni', 'nombre', 'apellido', 'sexo', 'fecha_nacimiento', 'provincia_nacimiento', 'localidad_nacimiento', 'pais_nacimiento', 'otra_persona'];
+const ALTA_VACIA = { nombre: '', apellido: '', sexo: '', fecha_nacimiento: '' };
+const TEXTO_CODIGO_NO_ENCONTRADO = 'No encontramos ese código. Revisalo o cargá los datos de la persona.';
 
 // Ingresar a una persona en una cama (§18): 1) persona (buscar por DNI o dar de alta), 2) formulario de ingreso
 // si el tipo lo tiene (mismo renderizador que las inspecciones), 3) confirmar. Solo con conexión, sin cola, y no
@@ -40,8 +43,10 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   const { showToast, showAlert } = useToast();
   const [paso, setPaso] = useState('persona');
   const [dni, setDni] = useState('');
+  // Quien no tiene documento: el campo de arriba pasa a buscar por código y el alta se carga sin DNI.
+  const [sinDocumento, setSinDocumento] = useState(false);
   const [resultado, setResultado] = useState(null);
-  const [alta, setAlta] = useState({ nombre: '', apellido: '', sexo: '', fecha_nacimiento: '' });
+  const [alta, setAlta] = useState(ALTA_VACIA);
   const [buscando, setBuscando] = useState(false);
   const [cargandoFormulario, setCargandoFormulario] = useState(false);
   const [formulario, setFormulario] = useState(null);
@@ -80,11 +85,13 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   const nombreSector = sector?.nombre || plaza?.sector?.nombre || '';
   const persona = resultado?.encontrada ? resultado.persona : null;
   const bloqueo = bloqueoDePersona(resultado);
-  const esAlta = vistaDePersona(resultado) === 'alta';
   const sinPermisoAlta = vistaDePersona(resultado) === 'sin_permiso';
-  const datosAlta = { dni, ...alta };
+  const esAlta = sinDocumento ? !persona && !sinPermisoAlta : vistaDePersona(resultado) === 'alta';
+  const datosAlta = sinDocumento ? { ...alta, sin_documento: true, dni: '' } : { dni, ...alta };
+  const dniValido = (valor) => (sinDocumento ? Boolean(documentoBuscado(valor)) : dniIngresadoValido(valor));
+  const mensajeDni = sinDocumento ? 'El código es como MF97BA-1.' : MENSAJE_DNI_INVALIDO;
 
-  const hayCambios = dni.trim() !== '' || alta.nombre.trim() !== '' || alta.apellido.trim() !== '' || alta.sexo !== ''
+  const hayCambios = sinDocumento || dni.trim() !== '' || alta.nombre.trim() !== '' || alta.apellido.trim() !== '' || alta.sexo !== ''
     || alta.fecha_nacimiento !== '' || Object.keys(valores).length > 0;
   useEffect(() => { avisar(onCambios, hayCambios); }, [hayCambios]);
 
@@ -93,7 +100,7 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
     [formulario, valores]);
 
   const erroresAlta = intentado && esAlta ? validarPersonaNueva(datosAlta) : {};
-  const erroresDni = intentado && !resultado && !dniValido(dni) ? [MENSAJE_DNI_INVALIDO] : [];
+  const erroresDni = intentado && !resultado && !dniValido(dni) ? [mensajeDni] : [];
   const errorDe = (campo) => [...(erroresAlta[campo] || []), ...(erroresServidor[campo] || [])];
 
   const cambiarDni = (valor) => {
@@ -101,15 +108,22 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
     busquedaRef.current += 1;
     if (altaPrecargada.current) {
       altaPrecargada.current = false;
-      setAlta({ nombre: '', apellido: '', sexo: '', fecha_nacimiento: '' });
+      setAlta(ALTA_VACIA);
     }
     setDni(valor);
     setResultado(null);
     setErroresServidor({});
     setAviso('');
   };
+  const cambiarSinDocumento = (valor) => {
+    if (ocupado) return;
+    cambiarDni('');
+    setAlta(ALTA_VACIA);
+    setSinDocumento(valor);
+    setIntentado(false);
+  };
   const ponerAlta = (campo, valor) => {
-    setAlta((prev) => ({ ...prev, [campo]: valor }));
+    setAlta((prev) => ({ ...prev, ...sinConfirmacionVieja({ [campo]: valor }) }));
     setErroresServidor((prev) => ({ ...prev, [campo]: null }));
   };
 
@@ -336,11 +350,22 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   const vistaPersona = (
     <>
       <View style={tarjeta}>
-        <Text style={etiqueta}>DNI de la persona *</Text>
-        <TextInput value={dni} onChangeText={cambiarDni} editable={!ocupado} accessibilityLabel="DNI de la persona" keyboardType="numeric" inputMode="numeric"
-          maxLength={DNI_MAXLENGTH_TECLEADO} placeholderTextColor={theme.colors.textSoft} style={caja(erroresDni.length > 0 || errorDe('dni').length > 0)} />
+        <InterruptorSiNo titulo="No tiene documento" valor={sinDocumento} onChange={cambiarSinDocumento} deshabilitado={ocupado} />
+        {sinDocumento ? (
+          <>
+            <Text style={etiqueta}>Código, si ya tiene uno</Text>
+            <TextInput value={dni} onChangeText={cambiarDni} editable={!ocupado} accessibilityLabel="Código de la persona" autoCapitalize="characters" autoCorrect={false}
+              maxLength={12} placeholder="MF97BA-1" placeholderTextColor={theme.colors.textSoft} style={caja(erroresDni.length > 0 || errorDe('dni').length > 0)} />
+          </>
+        ) : (
+          <>
+            <Text style={etiqueta}>DNI de la persona *</Text>
+            <TextInput value={dni} onChangeText={cambiarDni} editable={!ocupado} accessibilityLabel="DNI de la persona" keyboardType="numeric" inputMode="numeric"
+              maxLength={DNI_MAXLENGTH_TECLEADO} placeholderTextColor={theme.colors.textSoft} style={caja(erroresDni.length > 0 || errorDe('dni').length > 0)} />
+          </>
+        )}
         {mensajes([...erroresDni, ...errorDe('dni')], 'dni')}
-        {!resultado ? <CustomButton title="Escanear DNI" variant="secondary" size="L" iconLeft="scan-outline" disabled={ocupado} onPress={abrirEscaner} /> : null}
+        {!resultado && !sinDocumento ? <CustomButton title="Escanear DNI" variant="secondary" size="L" iconLeft="scan-outline" disabled={ocupado} onPress={abrirEscaner} /> : null}
         {!resultado ? <CustomButton title={esperando ? `Buscar en ${segundos} s` : 'Buscar'} size="L" iconLeft="search-outline" loading={buscando}
           disabled={ocupado || esperando} onPress={() => buscar()} /> : null}
       </View>
@@ -350,7 +375,7 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
           <Text accessibilityRole="header" style={titulo}>{persona.nombre_completo}</Text>
           {bloqueo
             ? <Text accessibilityRole="alert" style={[styles.error, { color: theme.colors.danger, fontFamily: typography.semibold }]}>{bloqueo}</Text>
-            : <Text style={ayuda}>{`DNI ${dniConPuntos(persona.dni)} · ya figura en el padrón`}</Text>}
+            : <Text style={ayuda}>{`${rotuloDocumento(persona.dni, persona.codigo_sin_documento)} · ya figura en el padrón`}</Text>}
         </View>
       ) : null}
 
@@ -360,8 +385,9 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
 
       {esAlta ? (
         <View style={tarjeta}>
-          <Text accessibilityRole="header" style={titulo}>La persona no está en el padrón</Text>
-          <Text style={ayuda}>Cargá sus datos para darla de alta. Todos son obligatorios.</Text>
+          <Text accessibilityRole="header" style={titulo}>{sinDocumento ? 'Alta sin documento' : 'La persona no está en el padrón'}</Text>
+          {sinDocumento && resultado ? <Text accessibilityRole="alert" style={ayuda}>{TEXTO_CODIGO_NO_ENCONTRADO}</Text> : null}
+          <Text style={ayuda}>{sinDocumento ? 'Cargá sus datos para darla de alta. La localidad es opcional.' : 'Cargá sus datos para darla de alta. Todos son obligatorios.'}</Text>
           {textoAlta('nombre', 'Nombre')}
           {textoAlta('apellido', 'Apellido')}
           <View style={styles.campo}>
@@ -377,10 +403,12 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
               required disabled={ocupado} mostrarRotulo={false} />
             {mensajes(errorDe('fecha_nacimiento'), 'fecha')}
           </View>
+          {sinDocumento ? <SinDocumentoCampos valores={alta} onCambiar={ponerAlta} deshabilitado={ocupado}
+            errores={Object.fromEntries(['provincia_nacimiento', 'localidad_nacimiento', 'pais_nacimiento', 'otra_persona'].map((c) => [c, errorDe(c)]))} /> : null}
         </View>
       ) : null}
 
-      {resultado && !bloqueo && !sinPermisoAlta ? (
+      {(resultado || (sinDocumento && !dni.trim())) && !bloqueo && !sinPermisoAlta ? (
         <CustomButton title="Continuar" size="L" iconRight="arrow-forward" loading={cargandoFormulario} disabled={ocupado} onPress={seguirDePersona} />
       ) : null}
     </>
@@ -435,7 +463,7 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
     <>
       <View style={tarjeta}>
         <Text style={etiqueta}>Persona</Text>
-        <Text style={ayuda}>{`${nombreResumen} · DNI ${dniConPuntos(persona?.dni ?? dni)}${persona ? '' : ' (alta nueva)'}`}</Text>
+        <Text style={ayuda}>{`${nombreResumen} · ${rotuloDocumento(persona ? persona.dni : datosAlta.dni, persona?.codigo_sin_documento)}${persona ? '' : ' (alta nueva)'}`}</Text>
         <Text style={etiqueta}>Cama</Text>
         <Text style={ayuda}>{`${codigo}${nombreSector ? ` · ${nombreSector}` : ''}`}</Text>
       </View>

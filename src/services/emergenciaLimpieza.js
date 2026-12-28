@@ -34,8 +34,13 @@ export const enOrdenGuardado = (tarea) => {
 
 // La clave de un envío de la puerta sin lo tipeado: dispositivo y DNI, sin el DNI en claro. Es una
 // seudonimización: con 10^8 DNI posibles, quien tenga el teléfono la puede revertir por fuerza bruta.
+// Un DNI se hashea por sus dígitos; un código de quien no tiene documento, entero.
+const claveDeHuella = (dni) => {
+  const escrito = String(dni ?? '').trim();
+  return /^[\d.\-\s]*$/.test(escrito) ? escrito.replace(/\D/g, '') : escrito.toUpperCase();
+};
 export const huellaPuerta = async (dispositivoId, dni) => String(await Crypto.digestStringAsync(
-  Crypto.CryptoDigestAlgorithm.SHA256, `${dispositivoId}:${String(dni ?? '').replace(/\D/g, '')}`)).toLowerCase();
+  Crypto.CryptoDigestAlgorithm.SHA256, `${dispositivoId}:${claveDeHuella(dni)}`)).toLowerCase();
 
 export const leerJson = async (clave) => {
   try {

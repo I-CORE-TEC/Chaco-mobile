@@ -3,14 +3,16 @@ import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Platf
 import { Ionicons } from '@expo/vector-icons';
 import TextInput from '../components/FormInput';
 import CustomButton from '../components/CustomButton';
+import InterruptorSiNo from '../components/InterruptorSiNo';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import {
   TEXTO_REINTENTAR_LECTURA, TEXTO_SIN_RED, abrirSesion, buscar, clasificarErrorLlegada, escucharRed, hayConexion, pasoDeBusqueda,
   accionesSinDerivacion, textoDerivadaAOtroEdificio, PRIORIDADES, cargarDerivaciones, cargarDetalleDerivacion, textoDePersonas, tituloDeFamilia,
-  motivoSinAccionesConCaso, preguntaDelCasoAbierto, resolverCasoAbierto, resumenDelCasoAbierto, situacionDelCasoAbierto,
+  motivoSinAccionesConCaso, preguntaDelCasoAbierto, resolverCasoAbierto, resumenDelCasoAbierto, situacionDelCasoAbierto, nuevaClaveSinDocumento, puertasSinDocumentoPendientes,
 } from '../services/emergenciaLlegadas';
 import { DNI_MAXLENGTH_TECLEADO, cleanDigits, tecleadoDniSinBorrar } from '../utils/dni';
+import { clavePersona, esClaveSinDocumento } from '../utils/sinDocumento';
 import { formatDate } from '../utils/dates';
 import { statusTones } from '../theme/statusBadges';
 import { keyboardDismissModeFor } from '../utils/teclado';
@@ -20,6 +22,8 @@ export const TITULO_BUSCAR = 'Buscar a la familia';
 export const TEXTO_SIN_ACCIONES = 'Tu usuario no puede ingresar a la familia ni avisar a la mesa desde este dispositivo. Consultá con quien administra tu acceso.';
 export const TITULO_DERIVACIONES = 'Derivaciones por aceptar';
 export const AYUDA_DNI = 'El DNI del responsable o de cualquier persona ya confirmada de la familia.';
+export const AYUDA_SIN_DOCUMENTO = 'Si ya tiene código, buscala con él. Si no, cargá a la familia.';
+export const TITULO_CARGAR_SIN_DOCUMENTO = 'Cargar familia sin documento';
 
 // M2-1 · Buscar a la familia por DNI (§13.2) en un dispositivo. Con conexión: sin red se bloquea con
 // aviso. El token y el usuario se fijan al abrir la pantalla (abrirSesion); una respuesta que llega
@@ -44,7 +48,9 @@ export default function EmergenciaLlegadaBuscarScreen({
   const { showAlert, showToast } = useToast();
   const [sesion, setSesion] = useState(null);
   const [errorSesion, setErrorSesion] = useState('');
-  const [dni, setDni] = useState(cleanDigits(dniInicial));
+  const [sinDocumento, setSinDocumento] = useState(dniInicial !== '' && clavePersona(dniInicial) !== cleanDigits(dniInicial));
+  const [dni, setDni] = useState(esClaveSinDocumento(dniInicial) ? '' : clavePersona(dniInicial));
+  const [pendientes, setPendientes] = useState([]);
   const [buscando, setBuscando] = useState(false);
   const [resultado, setResultado] = useState(null);
   const [errorDni, setErrorDni] = useState([]);
@@ -68,7 +74,7 @@ export default function EmergenciaLlegadaBuscarScreen({
         const abierta = await abrirSesion();
         if (!montado.current) return;
         setSesion(abierta);
-        if (autoBuscar && dniInicial && !(esperaInicial > Date.now())) ejecutar(abierta, cleanDigits(dniInicial));
+        if (autoBuscar && dniInicial && !esClaveSinDocumento(dniInicial) && !(esperaInicial > Date.now())) ejecutar(abierta, clavePersona(dniInicial));
       } catch (e) {
         if (montado.current) setErrorSesion(e?.message || 'No hay sesión iniciada.');
       }
@@ -254,8 +260,22 @@ export default function EmergenciaLlegadaBuscarScreen({
     await ejecutar(sesion, dni);
   };
 
+  const cambiarSinDocumento = (valor) => {
+    setSinDocumento(valor);
+    setDni('');
+    setErrorDni([]);
+    setResultado(null);
+  };
+  // La familia sin documento no se puede buscar: va derecho al formulario de la puerta. Las camas no se saben.
+  const cargarSinDocumento = (clave = nuevaClaveSinDocumento(), accion = 'ingresar') => (
+    onSinDerivacion?.(accion, { dni: clave, plazas_libres: null, sinBuscar: true }));
+  useEffect(() => {
+    if (!sesion || !sinDocumento) return;
+    puertasSinDocumentoPendientes(sesion, dispositivo.id).then((filas) => { if (montado.current) setPendientes(filas); }).catch(() => {});
+  }, [sesion, sinDocumento, dispositivo?.id]);
+
   const cambiarDni = (texto) => {
-    setDni(tecleadoDniSinBorrar(texto));
+    setDni(sinDocumento ? String(texto).toUpperCase() : tecleadoDniSinBorrar(texto));
     setErrorDni([]);
     setResultado(null);
   };
@@ -338,9 +358,12 @@ export default function EmergenciaLlegadaBuscarScreen({
 
       <View style={tarjeta}>
         <Text accessibilityRole="header" style={[styles.titulo, { color: theme.colors.text, fontFamily: typography.bold }]}>{TITULO_BUSCAR}</Text>
-        <Text style={ayuda}>{AYUDA_DNI}</Text>
-        <TextInput value={dni} onChangeText={cambiarDni} keyboardType="number-pad" maxLength={DNI_MAXLENGTH_TECLEADO} accessibilityLabel="DNI"
-          placeholder="Ej.: 12.345.678" placeholderTextColor={theme.colors.textSoft} returnKeyType="search" onSubmitEditing={tocarBuscar}
+        <InterruptorSiNo titulo="No tiene documento" valor={sinDocumento} onChange={cambiarSinDocumento} />
+        <Text style={ayuda}>{sinDocumento ? AYUDA_SIN_DOCUMENTO : AYUDA_DNI}</Text>
+        <TextInput key={sinDocumento ? 'codigo' : 'dni'} value={dni} onChangeText={cambiarDni} keyboardType={sinDocumento ? 'default' : 'number-pad'}
+          autoCapitalize={sinDocumento ? 'characters' : 'none'} autoCorrect={false} maxLength={DNI_MAXLENGTH_TECLEADO}
+          accessibilityLabel={sinDocumento ? 'Código de la persona' : 'DNI'}
+          placeholder={sinDocumento ? 'MF97BA-1' : 'Ej.: 12.345.678'} placeholderTextColor={theme.colors.textSoft} returnKeyType="search" onSubmitEditing={tocarBuscar}
           style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface,
             borderColor: errorDni.length ? theme.colors.danger : theme.colors.border }]} />
         {errorDni.map((mensaje, indice) => (
@@ -348,6 +371,11 @@ export default function EmergenciaLlegadaBuscarScreen({
         ))}
         <CustomButton title={tituloBoton} size="L" iconLeft="search-outline" loading={buscando}
           disabled={!sesion || buscando || resolviendo != null || abriendo != null || esperando || sinRed} onPress={tocarBuscar} />
+        {sinDocumento ? pendientes.map((p) => (
+          <CustomButton key={p.clave} title={`Reintentar: ${p.nombre}`} variant="secondary" iconLeft="refresh-outline" onPress={() => cargarSinDocumento(p.clave, p.accion)} />
+        )) : null}
+        {sinDocumento ? <CustomButton title={TITULO_CARGAR_SIN_DOCUMENTO} variant="secondary" iconLeft="person-add-outline"
+          disabled={!sesion || buscando || sinRed} onPress={() => cargarSinDocumento()} /> : null}
       </View>
 
       {buscando ? <ActivityIndicator color={theme.colors.primary} accessibilityLabel="Buscando a la familia" /> : null}

@@ -785,6 +785,15 @@ la versión. Las capturas ya pendientes deben conservar la definición con la qu
 se hicieron.
 
 
+## Personas sin documento
+
+Quien no tiene documento tiene legajo y un código (`MF97BA-1`: iniciales, año, provincia y número). La app:
+
+- **Alta.** El interruptor «No tiene documento» pide nombre, apellido, sexo, fecha y provincia (u otro país) de nacimiento, sin DNI. Está en el ingreso a una cama, el nuevo caso, la puerta, la ficha del integrante y el paso de identificación de Becas.
+- **Ya tiene código.** Se escribe donde iría el DNI: buscar familia, puerta, Formulario 1, reservar, prestar y entregar insumos.
+- El código lo genera el servidor. Sin señal, el alta queda en cola y el código aparece cuando se envía.
+- En Becas no se consulta identidad; el caso queda para validar en el backoffice.
+
 ## Compilación nativa opcional
 
 <details>

@@ -298,3 +298,19 @@ test('identidad en conflicto: «es esa persona» manda solo el DNI; «es otra pe
   assert.equal(r.datosDelCaso(sinRespuesta).identidad_en_conflicto, undefined);
   assert.ok(r.validarCaso({...sinRespuesta, nombre: '', apellido: ''}).nombre, 'otro DNI: vuelve a pedir el nombre');
 });
+
+test('sin documento: no pide DNI, pide sexo, fecha y dónde nació, y viaja sin DNI', async () => {
+  const r = await cargar();
+  const datos = {...r.datosIniciales(), ...VALIDO, dni: '', sin_documento: true};
+  assert.deepEqual(Object.keys(r.validarCaso(datos)).sort(), ['fecha_nacimiento', 'provincia_nacimiento', 'sexo']);
+  const completo = {...datos, sexo: 'F', fecha_nacimiento: '01/05/2010', provincia_nacimiento: 'Chaco'};
+  assert.deepEqual(plano(r.validarCaso(completo)), {});
+  const caso = r.datosDelCaso(completo);
+  assert.equal(caso.dni, '');
+  assert.equal(caso.sin_documento, true);
+  assert.equal(caso.sexo, 'F');
+  assert.equal(caso.provincia_nacimiento, 'Chaco');
+  assert.match(r.resumenDeFamilia(completo), /Sin documento/);
+  // Con documento no viaja ninguna clave nueva.
+  assert.ok(!('sin_documento' in r.datosDelCaso({...r.datosIniciales(), ...VALIDO})));
+});

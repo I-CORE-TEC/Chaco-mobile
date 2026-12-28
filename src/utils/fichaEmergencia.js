@@ -7,6 +7,7 @@
 // entre secciones, y el «sin datos» de una sección es `<seccion>_sin_datos`. Al mandar se vuelve a
 // armar anidada, con solo lo respondido (una pregunta sin responder no se manda; `false` sí).
 import { MENSAJE_DNI_INVALIDO, cleanDigits, dniBienEscrito, isValidDni } from '../utils/dni';
+import { CODIGO_INVALIDO, clavePersona, esCodigo, validarSinDocumento } from '../utils/sinDocumento';
 import { errorDeTelefono } from '../utils/telefono';
 
 export const FICHA_VERSION = 1;
@@ -56,6 +57,12 @@ export const ESQUEMA_FICHA = {
     fecha_nacimiento_aproximada: [BOOLEANO, null],
     telefono: [TEXTO, 40],
     documento_extraviado: [BOOLEANO, null],
+    // Quien no tiene documento (§19).
+    sin_documento: [BOOLEANO, null],
+    provincia_nacimiento: [TEXTO, 80],
+    localidad_nacimiento: [TEXTO, 120],
+    pais_nacimiento: [TEXTO, 80],
+    otra_persona: [BOOLEANO, null],
   },
   avisos_salud: {
     embarazo: [BOOLEANO, null],
@@ -123,6 +130,11 @@ export const ETIQUETAS_FICHA = {
   parentesco: 'Parentesco',
   parentesco_otro: 'Cuál parentesco',
   dni: 'DNI',
+  sin_documento: 'No tiene documento',
+  provincia_nacimiento: 'Provincia de nacimiento',
+  localidad_nacimiento: 'Localidad de nacimiento',
+  pais_nacimiento: 'País de nacimiento',
+  otra_persona: 'Legajo parecido',
   nombre: 'Nombre',
   apellido: 'Apellido',
   sexo: 'Sexo',
@@ -258,7 +270,7 @@ export const seccionDesdePlano = (plano, seccion) => {
     }
     if (vacio(valor)) return;
     if (tipo === FECHA) armada[campo] = fechaIso(valor) || String(valor).trim();
-    else if (campo === 'dni') armada[campo] = dniBienEscrito(valor) ? cleanDigits(valor) : String(valor).trim();
+    else if (campo === 'dni') armada[campo] = esCodigo(valor) ? clavePersona(valor) : dniBienEscrito(valor) ? cleanDigits(valor) : String(valor).trim();
     else armada[campo] = String(valor).trim();
   });
   return armada;
@@ -379,7 +391,11 @@ export const validarConfirmacion = (plano = {}, { plazaId = null, hoy = new Date
   else if (plano.parentesco === 'OTRO' && vacio(plano.parentesco_otro)) agregar(errores, 'parentesco_otro', TEXTOS_FICHA.parentesco_otro);
   const guardado = String(dniGuardado ?? '').trim();
   const dniIntacto = guardado !== '' && String(plano.dni ?? '').trim() === guardado;
-  if (!dniIntacto && !isValidDni(plano.dni)) agregar(errores, 'dni', TEXTOS_FICHA.dni);
+  // Con su código ya está en el legajo; sin documento y sin código, es un alta: se pide dónde nació (§19).
+  if (plano.sin_documento === true && !esCodigo(plano.dni)) {
+    if (!vacio(plano.dni)) agregar(errores, 'dni', CODIGO_INVALIDO);
+    Object.entries(validarSinDocumento(plano, hoy)).forEach(([campo, [mensaje]]) => agregar(errores, campo, mensaje));
+  } else if (!dniIntacto && !esCodigo(plano.dni) && !isValidDni(plano.dni)) agregar(errores, 'dni', TEXTOS_FICHA.dni);
   PREGUNTAS_CRITICAS.forEach(({ clave, rotulo }) => {
     if (typeof plano[clave] !== 'boolean') agregar(errores, clave, TEXTOS_FICHA.pregunta(rotulo));
   });

@@ -96,6 +96,8 @@ async function entorno(rutas) {
     '../components/FormInput': {__esModule: true, default: native.TextInput},
     '../utils/teclado': {keyboardDismissModeFor: () => 'on-drag'},
     '../utils/dni': {DNI_MAXLENGTH_TECLEADO: 12},
+    '../components/InterruptorSiNo': {__esModule: true, default: () => null},
+    '../utils/sinDocumento': {esCodigo: (valor) => /^[A-Za-z]{2}\d{2}[A-Za-z]{2}-\d+$/.test(String(valor).trim())},
     'expo-file-system/legacy': {readAsStringAsync: async () => 'QUJD', EncodingType: {Base64: 'base64'}},
     '../components/FechaInput': {__esModule: true, default: 'FechaInput'},
     '../components/formulario/CampoFormulario': {__esModule: true, default: CampoStub},

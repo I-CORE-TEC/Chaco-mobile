@@ -5,6 +5,7 @@ import { becasRequest } from './becasApi';
 import { BASE, conVerificacion, fechaNacimientoIso } from './emergenciaApi';
 import { esCampoFirma, esLoop, firmanteDe, llevaArchivo } from './definicionFormulario';
 import { MENSAJE_DNI_INVALIDO, cleanDigits, dniIngresadoValido, normalizeSex, parseDniCode } from '../utils/dni';
+import { cuerpoSinDocumento, documentoBuscado, validarSinDocumento } from '../utils/sinDocumento';
 
 export const RUTAS_INGRESO = {
   persona: (dispositivoId) => `${BASE}dispositivos/${encodeURIComponent(dispositivoId)}/ingreso/persona/`,
@@ -23,7 +24,7 @@ export const soloDigitos = (valor) => String(valor ?? '').replace(/\D/g, '');
 
 // ---- Lecturas y envío ----
 export const buscarPersonaIngreso = (dispositivoId, dni, opciones = {}) => conVerificacion(
-  () => becasRequest(`${RUTAS_INGRESO.persona(dispositivoId)}?dni=${encodeURIComponent(soloDigitos(dni))}`, opciones));
+  () => becasRequest(`${RUTAS_INGRESO.persona(dispositivoId)}?dni=${encodeURIComponent(documentoBuscado(dni) || soloDigitos(dni))}`, opciones));
 
 export const getFormularioIngreso = (dispositivoId, opciones = {}) => conVerificacion(
   () => becasRequest(RUTAS_INGRESO.formulario(dispositivoId), opciones));
@@ -34,6 +35,9 @@ export const cuerpoIngreso = ({ plazaId, ciudadanoId = null, personaNueva = null
   const cuerpo = { plaza_id: Number(plazaId) };
   if (presente(ciudadanoId)) {
     cuerpo.ciudadano_id = Number(ciudadanoId);
+  } else if (personaNueva?.sin_documento) {
+    // Sin documento: el código lo genera el servidor (§19).
+    cuerpo.persona_nueva = { dni: '', nombre: texto(personaNueva.nombre), apellido: texto(personaNueva.apellido), ...cuerpoSinDocumento(personaNueva) };
   } else if (personaNueva) {
     cuerpo.persona_nueva = {
       dni: soloDigitos(personaNueva.dni),
@@ -69,7 +73,9 @@ export const datosDeDniEscaneado = (data, type = '') => {
 
 // ---- Validación del alta en el teléfono (el back vuelve a validar) ----
 // La app exige sexo y fecha de nacimiento aunque el back los acepta vacíos (decisión del PM).
-export const validarPersonaNueva = ({ dni, nombre, apellido, sexo, fecha_nacimiento } = {}, ahora = new Date()) => {
+export const validarPersonaNueva = (datos = {}, ahora = new Date()) => {
+  if (datos.sin_documento) return validarSinDocumento(datos, ahora);
+  const { dni, nombre, apellido, sexo, fecha_nacimiento } = datos;
   const errores = {};
   if (!dniIngresadoValido(dni)) errores.dni = [MENSAJE_DNI_INVALIDO];
   if (!presente(nombre)) errores.nombre = ['Falta el nombre.'];

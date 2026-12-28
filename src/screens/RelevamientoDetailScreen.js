@@ -38,6 +38,8 @@ import { DIR_ARCHIVOS_FORMULARIO, borrarBorradorBecas, guardarBorradorBecas, lee
 import { designColors, fontSizes, radii } from '../theme';
 import { formatDate as formatAppDate, isDateTimeActive, formatDateTimeRange, closingSoonLabel } from '../utils/dates';
 import { keyboardDismissModeFor } from '../utils/teclado';
+import BecasSinDocumento from '../components/BecasSinDocumento';
+import { identificacionSinDocumento, personaSinDocumento } from '../utils/becasSinDocumento';
 import { DNI_MAXLENGTH_TECLEADO, MENSAJE_DNI_INVALIDO, cleanDigits, isValidDni, normalizeDateText, normalizeSex, parseDniCode, tecleadoDniSinBorrar } from '../utils/dni';
 
 const formatDate = (isoDate) => {
@@ -958,7 +960,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       const borrador = await leerBorradorBecas(relevamientoId);
       if (!borrador) { abrirFormulario(definition); return; }
       const { apellido, nombres, dni_numero: dni } = borrador.identidad || {};
-      const persona = [`${apellido || ''} ${nombres || ''}`.trim(), dni ? `DNI ${dni}` : ''].filter(Boolean).join(', ');
+      const persona = [`${apellido || ''} ${nombres || ''}`.trim(), dni ? (dni === 'Sin documento' ? 'sin documento' : `DNI ${dni}`) : ''].filter(Boolean).join(', ');
       Alert.alert('Tenés una carga sin terminar',
         `${persona ? `Quedó a medio cargar: ${persona}.` : 'Quedó una persona a medio cargar.'} Si empezás de nuevo, ese borrador se borra.`, [
           { text: 'Cancelar', style: 'cancel' },
@@ -1065,7 +1067,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
     }
     const recovered = {
       identidad: { ...emptyDniForm, dni_numero: identity.dni || '', dni_sexo: identity.sexo || '',
-        apellido: identity.apellido || '', nombres: identity.nombre || identity.nombres || '', fecha_nacimiento: identity.fecha_nacimiento || '' },
+        apellido: identity.apellido || '', nombres: identity.nombre || identity.nombres || '', fecha_nacimiento: identity.fecha_nacimiento || '', ...personaSinDocumento(identity) },
       contacto: { celular: payload.celular || '', email_contacto: payload.email_contacto || '' },
       apoderado: { nombre: payload.apoderado_nombre || '', apellido: payload.apoderado_apellido || '',
         dni: payload.apoderado_dni || '', sexo: payload.apoderado_genero || '', fecha_nacimiento: payload.apoderado_fecha_nacimiento || '' },
@@ -1306,7 +1308,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
       Alert.alert('Período cerrado', 'Solo se pueden cargar casos dentro de la fecha y hora asignadas.');
       return;
     }
-    if (!isValidDni(dniForm.dni_numero)) {
+    if (!dniForm.sin_documento && !isValidDni(dniForm.dni_numero)) {
       showToast({
         type: 'error',
         message: MENSAJE_DNI_INVALIDO,
@@ -1367,7 +1369,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
         apoderado_dni: isMinorDate(dniForm.fecha_nacimiento) ? cleanDigits(apoderadoForm.dni) : '',
         apoderado_genero: isMinorDate(dniForm.fecha_nacimiento) ? normalizeSex(apoderadoForm.sexo) : '',
         apoderado_fecha_nacimiento: isMinorDate(dniForm.fecha_nacimiento) ? toIsoDate(apoderadoForm.fecha_nacimiento) : null,
-        datos_identificacion: {
+        datos_identificacion: dniForm.sin_documento ? identificacionSinDocumento(dniForm) : {
           dni: cleanDigits(dniForm.dni_numero),
           nombre: dniForm.nombres,
           apellido: dniForm.apellido,
@@ -2024,6 +2026,8 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
               </Text>
             </View>
           </View>
+          <BecasSinDocumento persona={dniForm} onContinuar={(persona) => goToAssignedStep(2, persona)}
+            onPersona={(persona) => { setDniForm({ ...emptyDniForm, ...persona }); setPendingQrIdentity(false); setIdentificationOrigin('manual'); setRenaperStatus('PENDIENTE'); setRenaperResult(null); setRenaperError(''); setMaxVisitedStep(1); }}>
           <TouchableOpacity
             activeOpacity={0.88}
             onPress={openDniScanner}
@@ -2096,6 +2100,7 @@ export default function RelevamientoDetailScreen({ relevamientoId, onClose, sync
             </Text>
             <Ionicons name="chevron-forward" size={18} color="#FFFFFF" />
           </TouchableOpacity>
+          </BecasSinDocumento>
           {!!(identityBlocked || renaperError) && (
             <Text style={[styles.renaperInlineError, { color: theme.colors.danger, fontFamily: typography.medium }]}>
               {identityBlocked ? DECEASED_MESSAGE : renaperError}

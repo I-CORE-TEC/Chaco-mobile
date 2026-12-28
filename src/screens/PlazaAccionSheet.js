@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
 import TextInput from '../components/FormInput';
+import InterruptorSiNo from '../components/InterruptorSiNo';
+import { esCodigo } from '../utils/sinDocumento';
 import CustomButton from '../components/CustomButton';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
@@ -44,6 +46,7 @@ export default function PlazaAccionSheet({ plaza = null, modoInicial = null, onL
   const inicial = pedida || (permitidas.reservar ? 'reservar' : permitidas.prestar ? 'prestar' : null);
   const [modo, setModo] = useState(inicial);
   const [dni, setDni] = useState('');
+  const [sinDocumento, setSinDocumento] = useState(false);
   const [hasta, setHasta] = useState('');
   const [motivo, setMotivo] = useState('');
   const [intentado, setIntentado] = useState(false);
@@ -106,8 +109,8 @@ export default function PlazaAccionSheet({ plaza = null, modoInicial = null, onL
 
   const textoDeConfirmacion = (accion) => {
     const cama = plaza?.codigo ? `la cama ${plaza.codigo}` : 'la cama';
-    if (accion === 'reservar') return `Se reserva ${cama} para el DNI ${dni}.`;
-    if (accion === 'prestar') return `Se presta ${cama} al DNI ${dni} hasta el ${hasta}.`;
+    if (accion === 'reservar') return `Se reserva ${cama} para ${esCodigo(dni) ? 'el código' : 'el DNI'} ${dni}.`;
+    if (accion === 'prestar') return `Se presta ${cama} al ${esCodigo(dni) ? 'código' : 'DNI'} ${dni} hasta el ${hasta}.`;
     if (accion === 'liberar') return `Se libera ${cama}.`;
     if (accion === 'fuera_servicio') return `${cama[0].toUpperCase()}${cama.slice(1)} sale de servicio y no se puede asignar.`;
     return `${cama[0].toUpperCase()}${cama.slice(1)} vuelve a servicio.`;
@@ -166,9 +169,11 @@ export default function PlazaAccionSheet({ plaza = null, modoInicial = null, onL
           </View>
           {modo === 'reservar' || modo === 'prestar' ? (
             <>
-              <Text style={etiqueta}>DNI de la persona *</Text>
-              <TextInput value={dni} onChangeText={setDni} editable={!enviando} keyboardType="number-pad" maxLength={DNI_MAXLENGTH_TECLEADO}
-                accessibilityLabel="DNI de la persona" placeholderTextColor={theme.colors.textSoft} style={caja(errorDe('dni').length > 0)} />
+              <InterruptorSiNo titulo="No tiene documento" valor={sinDocumento} onChange={(valor) => { setSinDocumento(valor); setDni(''); }} deshabilitado={enviando} />
+              <Text style={etiqueta}>{sinDocumento ? 'Código de la persona * (MF97BA-1)' : 'DNI de la persona *'}</Text>
+              <TextInput value={dni} onChangeText={(valor) => setDni(sinDocumento ? valor.toUpperCase() : valor)} editable={!enviando}
+                keyboardType={sinDocumento ? 'default' : 'number-pad'} autoCapitalize={sinDocumento ? 'characters' : undefined} maxLength={DNI_MAXLENGTH_TECLEADO}
+                accessibilityLabel={sinDocumento ? 'Código de la persona' : 'DNI de la persona'} placeholderTextColor={theme.colors.textSoft} style={caja(errorDe('dni').length > 0)} />
               {mensajes(errorDe('dni'), 'dni')}
               <Text style={etiqueta}>{modo === 'prestar' ? 'Hasta * (DD/MM/AAAA)' : 'Hasta (DD/MM/AAAA)'}</Text>
               <TextInput value={hasta} onChangeText={setHasta} editable={!enviando} keyboardType="numbers-and-punctuation" maxLength={10}
