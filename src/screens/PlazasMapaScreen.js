@@ -222,7 +222,7 @@ const styles = StyleSheet.create({
   sectorResumen: { fontSize: fontSizes.xs },
   grilla: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   // 4 por fila: (100% - 3 espacios de 6) / 4.
-  cama: { flexGrow: 0, flexShrink: 0, flexBasis: `${100 / COLUMNAS - 2}%`, minHeight: 52, alignItems: 'center', justifyContent: 'center', gap: 1, padding: 4, borderWidth: 1, borderRadius: radii.lg },
+  cama: { flexGrow: 0, flexShrink: 0, flexBasis: `${100 / COLUMNAS - 2}%`, minHeight: 52, alignItems: 'center', justifyContent: 'center', gap: 1, paddingVertical: 4, paddingHorizontal: 1, borderWidth: 1, borderRadius: radii.lg },
   presionada: { opacity: 0.7, transform: [{ scale: 0.97 }] },
   pieza: { borderTopWidth: 1, paddingTop: 10, gap: 8 },
   piezaTitulo: { fontSize: fontSizes.sm },
