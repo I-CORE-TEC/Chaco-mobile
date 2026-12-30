@@ -49,13 +49,14 @@ export function BuscadorPlazas({ value, onChangeText, placeholder, accessibility
   );
 }
 
-// Cuadradito del resumen: número grande y el nombre del estado debajo.
-export function ChipResumen({ chip }) {
+// Cuadradito del resumen: número grande y el nombre del estado debajo. `tresPorFila`: cuando hay
+// tantos que en una sola fila los nombres se cortarían.
+export function ChipResumen({ chip, tresPorFila = false }) {
   const { typography } = useTheme();
   const tono = statusTones[chip.tono] || statusTones.gray;
   return (
     <View accessible accessibilityLabel={chip.texto}
-      style={[styles.chip, { backgroundColor: tono.bg, borderColor: tono.bd }]}>
+      style={[styles.chip, tresPorFila && styles.chipTercio, { backgroundColor: tono.bg, borderColor: tono.bd }]}>
       <Text style={[styles.chipNumero, { color: tono.tx, fontFamily: typography.bold }]}>{chip.cantidad}</Text>
       <Text numberOfLines={1} style={[styles.chipTexto, { color: tono.tx, fontFamily: typography.semibold }]}>{chip.abrev}</Text>
     </View>
@@ -84,6 +85,7 @@ const styles = StyleSheet.create({
   buscador: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: radii.lg, paddingHorizontal: 12, minHeight: 46 },
   buscadorTexto: { flex: 1, fontSize: fontSizes.sm, paddingVertical: 8 },
   chip: { flex: 1, alignItems: 'center', borderWidth: 1, borderRadius: radii.lg, paddingVertical: 6 },
+  chipTercio: { flex: undefined, flexGrow: 1, flexShrink: 1, flexBasis: '30%', maxWidth: '32.2%' },
   chipNumero: { fontSize: fontSizes.lg },
   chipTexto: { fontSize: fontSizes.xs },
   errorCaja: { gap: 10 },

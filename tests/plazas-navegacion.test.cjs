@@ -70,6 +70,7 @@ async function montarApp() {
     '../screens/PlazasCambioCamaScreen': {__esModule: true, default: stub('cambio')},
     '../screens/PlazaAccionSheet': {__esModule: true, default: stub('hoja')},
     '../screens/PlazasIngresoScreen': {__esModule: true, default: stub('ingreso')},
+    '../screens/PlazasVinculoScreen': {__esModule: true, default: stub('vinculo')},
     '../screens/StockEdificiosScreen': {__esModule: true, default: () => null},
     '../screens/StockSaldoScreen': {__esModule: true, default: () => null},
     '../screens/StockEntregaScreen': {__esModule: true, default: () => null},
@@ -93,7 +94,7 @@ async function montarApp() {
   // Las pantallas que no están montadas no se renderizan: `p.x` queda con las últimas props, así que se mira el árbol.
   const montada = nombre => tree.root.findAll(n => n.type === mocks[{
     edificios: '../screens/PlazasEdificiosScreen', mapa: '../screens/PlazasMapaScreen', estadias: '../screens/PlazasEstadiasScreen',
-    egreso: '../screens/PlazasEgresoScreen', cambio: '../screens/PlazasCambioCamaScreen', hoja: '../screens/PlazaAccionSheet', ingreso: '../screens/PlazasIngresoScreen',
+    egreso: '../screens/PlazasEgresoScreen', cambio: '../screens/PlazasCambioCamaScreen', hoja: '../screens/PlazaAccionSheet', ingreso: '../screens/PlazasIngresoScreen', vinculo: '../screens/PlazasVinculoScreen',
     inicio: '../screens/EmergenciaInicioScreen'}[nombre]].default).length > 0;
   return {p, alerts, toasts, pedidosMapa, respuestaMapa, hacer, montada, titulo: () => banner().props.title,
     atras: () => hacer(() => banner().props.onBackPress()), close: () => renderer.act(async () => tree.unmount())};
@@ -369,5 +370,30 @@ test('Plazas: Atrás en el ingreso con datos cargados pregunta antes de salir', 
     await ui.atras();
     assert.ok(ui.montada('ingreso'), 'no sale todavía');
     assert.equal(ui.alerts.length, 1);
+  } finally { await ui.close(); }
+});
+
+test('Plazas: «Es de la misma familia» abre el ingreso con esa cama y lo dice en modoInicial', async () => {
+  const ui = await montarApp();
+  try {
+    await alMapa(ui);
+    await ui.hacer(() => ui.p.mapa.abrirAccion('ingresar_familiar', {plaza: {id: 42, codigo: '1-02'}, sector: {id: 5, nombre: 'Familias'}}));
+    assert.ok(ui.montada('ingreso'));
+    assert.equal(ui.titulo(), 'Ingresar persona');
+    assert.equal(ui.p.ingreso.plaza.id, 42);
+    assert.equal(ui.p.ingreso.modoInicial, 'ingresar_familiar');
+  } finally { await ui.close(); }
+});
+
+test('Plazas: «Agregar vínculo familiar» abre su pantalla con la cama y el mapa del edificio', async () => {
+  const ui = await montarApp();
+  try {
+    await alMapa(ui);
+    await ui.hacer(() => ui.p.mapa.onMapaActualizado(MAPA_9));
+    await ui.hacer(() => ui.p.mapa.abrirAccion('vincular', {plaza: {id: 42, codigo: '1-02', estadia_id: 900}, sector: {id: 5, nombre: 'Familias'}}));
+    assert.ok(ui.montada('vinculo'));
+    assert.equal(ui.titulo(), 'Vínculo familiar');
+    assert.equal(ui.p.vinculo.plaza.estadia_id, 900);
+    assert.equal(ui.p.vinculo.mapa.edificio.id, 9);
   } finally { await ui.close(); }
 });

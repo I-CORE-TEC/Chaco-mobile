@@ -46,9 +46,11 @@ export const clasificarError = (error) => {
 };
 
 // ---- Resumen de camas ----
-const CLAVES_RESUMEN = ['total', 'libres', 'ocupadas', 'reservadas', 'prestadas', 'fuera_servicio'];
+const CLAVES_RESUMEN = ['total', 'libres', 'ocupadas', 'reservadas', 'prestadas', 'fuera_servicio', 'bloqueadas'];
 const entero = (valor) => (Number.isFinite(Number(valor)) && Number(valor) > 0 ? Math.trunc(Number(valor)) : 0);
 
+// `reservadas` queda como la manda el servidor, que le suma las bloqueadas: se restan recién al mostrarlas
+// (chipsDeResumen), así un mapa que se normaliza dos veces no las pierde.
 export const normalizarResumen = (resumen) => Object.fromEntries(
   CLAVES_RESUMEN.map((clave) => [clave, entero(resumen?.[clave])]));
 
@@ -62,11 +64,17 @@ export const ESTADOS_PLAZA = {
 };
 export const estadoDePlaza = (estado) => ESTADOS_PLAZA[estado]
   || { titulo: String(estado || 'Sin estado'), corto: String(estado || '-'), tono: 'gray' };
+// Una cama bloqueada por su pieza llega con estado «reservada» y `bloqueada: true`: acá se separan.
+const ESTADO_BLOQUEADA = { titulo: 'Bloqueada', corto: 'Bloqueada', tono: 'gray' };
+export const TEXTO_BLOQUEADA = 'La pieza no se comparte y la está usando otra familia.';
+export const estadoDeCama = (plaza) => (plaza?.bloqueada === true ? ESTADO_BLOQUEADA : estadoDePlaza(plaza?.estado));
+export const motivoDeBloqueada = (plaza) => (plaza?.bloqueada === true ? TEXTO_BLOQUEADA : '');
 
 const CHIPS = [
   { clave: 'libres', estado: 'disponible', singular: 'libre', plural: 'libres', abrev: 'Libres' },
   { clave: 'ocupadas', estado: 'ocupada', singular: 'ocupada', plural: 'ocupadas', abrev: 'Ocupadas' },
   { clave: 'reservadas', estado: 'reservada', singular: 'reservada', plural: 'reservadas', abrev: 'Reserv.' },
+  { clave: 'bloqueadas', estado: 'bloqueada', singular: 'bloqueada', plural: 'bloqueadas', abrev: 'Bloqueadas' },
   { clave: 'prestadas', estado: 'prestada', singular: 'prestada', plural: 'prestadas', abrev: 'Prestadas' },
   { clave: 'fuera_servicio', estado: 'fuera_servicio', singular: 'fuera de servicio', plural: 'fuera de servicio', abrev: 'Fuera serv.' },
 ];
@@ -76,12 +84,13 @@ const SIEMPRE = ['libres', 'ocupadas', 'reservadas'];
 // salen siempre, aunque estén en cero. `texto`: «12 libres», «1 reservada».
 export const chipsDeResumen = (resumen, { todos = false } = {}) => {
   const datos = normalizarResumen(resumen);
+  datos.reservadas = Math.max(0, datos.reservadas - datos.bloqueadas);
   return CHIPS
     .filter(({ clave }) => datos[clave] > 0 || (todos && SIEMPRE.includes(clave)))
     .map((chip) => ({
       clave: chip.clave,
       estado: chip.estado,
-      tono: ESTADOS_PLAZA[chip.estado].tono,
+      tono: (ESTADOS_PLAZA[chip.estado] || ESTADO_BLOQUEADA).tono,
       cantidad: datos[chip.clave],
       abrev: chip.abrev,
       texto: `${datos[chip.clave]} ${datos[chip.clave] === 1 ? chip.singular : chip.plural}`,
@@ -137,15 +146,51 @@ export const ACCIONES_ESTADIA = { egresar: 'Egreso', reubicar: 'Cambiar de cama'
 const listaDeAcciones = (acciones, etiquetas) => (Array.isArray(acciones) ? acciones : [])
   .filter((accion) => typeof etiquetas[accion] === 'string')
   .map((accion) => ({ accion, titulo: etiquetas[accion] }));
-// `ingresar` va primero: es la acción principal de una cama libre.
+// `ingresar` va primero: es la acción principal de una cama libre. En una bloqueada el servidor no la manda: avisa
+// con `ingreso_familiar` que se puede ingresar a un familiar de quien ya está en la pieza.
 export const accionesDePlaza = (plaza) => {
   const lista = listaDeAcciones(plaza?.acciones, ACCIONES_PLAZA);
+  if (plaza?.bloqueada === true && plaza.ingreso_familiar === true) {
+    return [{ accion: 'ingresar_familiar', titulo: 'Es de la misma familia' }, ...lista];
+  }
+  // Va aparte de `acciones`: el servidor lo avisa en `puede_vincular`.
+  if (plaza?.estado === 'ocupada' && plaza.puede_vincular === true && plaza.estadia_id != null) {
+    return [{ accion: 'vincular', titulo: 'Agregar vínculo familiar' }, ...lista];
+  }
   return [...lista.filter((a) => a.accion === 'ingresar'), ...lista.filter((a) => a.accion !== 'ingresar')];
 };
 export const accionesDeEstadia = (estadia) => listaDeAcciones(estadia?.acciones, ACCIONES_ESTADIA);
 
 // ---- Normalización de respuestas ----
 const lista = (valor) => (Array.isArray(valor) ? valor : []);
+
+// Piezas de un sector, por número. `camas` se cuenta acá, con el sector completo: el buscador saca camas.
+const normalizarPiezas = (sector) => lista(sector?.piezas)
+  .filter((pieza) => pieza?.id != null)
+  .map((pieza) => ({
+    id: pieza.id,
+    numero: pieza.numero,
+    compartida: pieza.compartida === true,
+    camas: lista(sector.plazas).filter((plaza) => String(plaza?.pieza_id) === String(pieza.id)).length,
+  }))
+  .sort((a, b) => Number(a.numero) - Number(b.numero));
+
+export const tituloDePieza = ({ numero, camas, compartida }) => `Pieza ${numero} · ${camas} ${camas === 1 ? 'cama' : 'camas'} · ${compartida ? 'Se comparte' : 'No se comparte'}`;
+
+// Las camas de un sector agrupadas por pieza, `{ clave, titulo, plazas }`, sin las piezas que quedaron vacías (por
+// el buscador) y con las camas sin pieza al final. `null` si el sector no está organizado en piezas.
+export const bloquesDeSector = (sector) => {
+  const piezas = lista(sector?.piezas);
+  if (!piezas.length) return null;
+  const plazas = lista(sector.plazas);
+  const ids = new Set(piezas.map((pieza) => String(pieza.id)));
+  return [
+    ...piezas.map((pieza) => ({
+      clave: `pieza-${pieza.id}`, titulo: tituloDePieza(pieza), plazas: plazas.filter((plaza) => String(plaza.pieza_id) === String(pieza.id)),
+    })),
+    { clave: 'sin-pieza', titulo: 'Sin pieza', plazas: plazas.filter((plaza) => !ids.has(String(plaza.pieza_id))) },
+  ].filter((bloque) => bloque.plazas.length > 0);
+};
 
 export const normalizarEdificios = (payload) => lista(payload).map((item) => ({
   dispositivo: { id: item?.dispositivo?.id, nombre: item?.dispositivo?.nombre || '' },
@@ -164,16 +209,21 @@ export const normalizarMapa = (payload) => {
       admitir: datos.puede?.admitir === true,
       editar: datos.puede?.editar === true,
       ver_personas: datos.puede?.ver_personas === true,
+      vincular: datos.puede?.vincular === true,
     },
     sectores: lista(datos.sectores).map((sector) => ({
       id: sector?.id,
       nombre: sector?.nombre || '',
       tipo: sector?.tipo || '',
       resumen: normalizarResumen(sector?.resumen),
+      piezas: normalizarPiezas(sector),
       plazas: lista(sector?.plazas).map((plaza) => ({
         ...plaza,
         persona: plaza?.persona && typeof plaza.persona === 'object' ? plaza.persona : null,
         acciones: lista(plaza?.acciones),
+        bloqueada: plaza?.bloqueada === true,
+        ingreso_familiar: plaza?.ingreso_familiar === true,
+        puede_vincular: plaza?.puede_vincular === true,
         bloqueo: typeof plaza?.bloqueo === 'string' ? plaza.bloqueo : '',
       })),
     })),
@@ -209,10 +259,10 @@ export const filtrarMapa = (mapa, q) => {
 // Texto corto de una cama en el mapa: quien la ocupa, o el estado.
 export const textoDeCama = (plaza) => {
   if (plaza?.estado === 'ocupada' && plaza.persona?.nombre) return nombreCorto(plaza.persona.nombre);
-  return estadoDePlaza(plaza?.estado).corto;
+  return estadoDeCama(plaza).corto;
 };
 export const etiquetaDeCama = (plaza) => {
-  const estado = estadoDePlaza(plaza?.estado).titulo.toLowerCase();
+  const estado = estadoDeCama(plaza).titulo.toLowerCase();
   return plaza?.persona?.nombre ? `Cama ${plaza.codigo}, ${estado}, ${plaza.persona.nombre}` : `Cama ${plaza?.codigo}, ${estado}`;
 };
 

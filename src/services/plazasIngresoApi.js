@@ -5,6 +5,7 @@ import { becasRequest } from './becasApi';
 import { BASE, conVerificacion, fechaNacimientoIso } from './emergenciaApi';
 import { esCampoFirma, esLoop, firmanteDe, llevaArchivo } from './definicionFormulario';
 import { MENSAJE_DNI_INVALIDO, cleanDigits, dniIngresadoValido, normalizeSex, parseDniCode } from '../utils/dni';
+import { cuerpoVinculo } from './plazasVinculoApi';
 import { cuerpoSinDocumento, documentoBuscado, validarSinDocumento } from '../utils/sinDocumento';
 
 export const RUTAS_INGRESO = {
@@ -29,10 +30,13 @@ export const buscarPersonaIngreso = (dispositivoId, dni, opciones = {}) => conVe
 export const getFormularioIngreso = (dispositivoId, opciones = {}) => conVerificacion(
   () => becasRequest(RUTAS_INGRESO.formulario(dispositivoId), opciones));
 
-// `{plaza_id, ciudadano_id | persona_nueva:{dni,nombre,apellido,sexo,fecha_nacimiento}, formulario?:{version,respuestas}}`.
+// `{plaza_id, ciudadano_id | persona_nueva:{dni,nombre,apellido,sexo,fecha_nacimiento}, formulario?:{version,respuestas}, misma_familia?:true, vinculo?}`.
 // Una de las dos formas de indicar a la persona, nunca las dos. El formulario solo si el paso 2 trajo uno.
-export const cuerpoIngreso = ({ plazaId, ciudadanoId = null, personaNueva = null, formulario = null } = {}) => {
+export const cuerpoIngreso = ({ plazaId, ciudadanoId = null, personaNueva = null, formulario = null, mismaFamilia = false, vinculo = null } = {}) => {
   const cuerpo = { plaza_id: Number(plazaId) };
+  // Solo desde una cama bloqueada por su pieza: confirma que es de la familia que ya está ahí.
+  if (mismaFamilia === true) cuerpo.misma_familia = true;
+  if (mismaFamilia === true && vinculo?.estadiaId != null && vinculo.tipo) cuerpo.vinculo = cuerpoVinculo(vinculo);
   if (presente(ciudadanoId)) {
     cuerpo.ciudadano_id = Number(ciudadanoId);
   } else if (personaNueva?.sin_documento) {

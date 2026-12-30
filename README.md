@@ -536,6 +536,30 @@ Reglas (`src/services/emergenciaLlegadas.js`):
 > instalador viejo no trae el módulo. En la PWA (web) no aplica: usa canvas y sale con
 > `npm run build:web`.
 
+#### Plazas por piezas (desde 1.6.8)
+
+Un sector puede estar organizado en piezas. Lo que se comparte o no es la pieza, no la cama. Crear piezas y
+cambiar «Compartir / No compartir» se hace solo en la web.
+
+- **Mapa.** Si el sector trae `piezas`, hay un bloque por pieza («Pieza 1 · 4 camas · No se comparte») y las camas
+  sin pieza van al final. El buscador oculta las piezas sin resultados.
+- **Cama bloqueada** (`bloqueada: true`): la pieza no se comparte y la está usando otra familia. Lo calcula el
+  servidor en cada consulta. Llega con `estado: "reservada"` para las versiones anteriores de la app; acá se muestra
+  «Bloqueada», con candado.
+- **Contadores.** `reservadas` ya incluye las `bloqueadas`: la app las resta y las muestra aparte.
+- **Ingreso de un familiar.** Con `ingreso_familiar`, la cama bloqueada ofrece «Es de la misma familia», que abre el
+  ingreso y manda `misma_familia: true`. En cualquier otra cama no se manda.
+- **Vínculo familiar.** Al ingresar a un familiar (opcional, con `puede.vincular`) se elige de qué persona de la pieza
+  es familiar y el parentesco: viaja como `vinculo` en el mismo envío. Después, «Agregar vínculo familiar» aparece en
+  las camas ocupadas con `puede_vincular`. Se lee «quien ingresa es `tipo_vinculo` de la persona de
+  `familiar_estadia_id`». La app no quita ni edita vínculos.
+- Todo es solo con conexión, sin cola. Contra un servidor que no manda estos campos, la app se ve como antes.
+
+| Ruta | Uso |
+|---|---|
+| `GET /api/emergencia/parentescos/` | Lista `[{valor, titulo}]` |
+| `POST /api/emergencia/estadias/{id}/vinculos/` | `{familiar_estadia_id, tipo_vinculo}`; responde `{ok, mapa}` (no idempotente) |
+
 ## Desarrollo local
 
 Requisitos: Node.js 22.14.0 o superior dentro de la rama 22, npm y acceso al backend

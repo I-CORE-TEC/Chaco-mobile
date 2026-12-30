@@ -6,6 +6,7 @@ import CameraModal from '../components/CameraModal';
 import FechaInput from '../components/FechaInput';
 import InterruptorSiNo from '../components/InterruptorSiNo';
 import SinDocumentoCampos from '../components/SinDocumentoCampos';
+import VinculoCampos from '../components/VinculoCampos';
 import CampoFormulario from '../components/formulario/CampoFormulario';
 import GrupoFormulario from '../components/formulario/GrupoFormulario';
 import { useTheme } from '../context/ThemeContext';
@@ -16,10 +17,12 @@ import {
   SEXOS_INGRESO, bloqueoDePersona, buscarPersonaIngreso, datosDeDniEscaneado, formularioDeIngreso, getFormularioIngreso, ingresarPersona, textoArchivosOmitidos,
   TEXTO_SIN_PERMISO_ALTA, normalizarBusquedaPersona, MENSAJE_DNI_INVALIDO, dniIngresadoValido, respuestasDeIngreso, validarPersonaNueva, vistaDePersona,
 } from '../services/plazasIngresoApi';
+import { VINCULO_VACIO, candidatosAVinculo, validarVinculo } from '../services/plazasVinculoApi';
 import { evaluarDiseno, problemasDeLaCarga } from '../services/definicionFormulario';
 import { DNI_MAXLENGTH_TECLEADO } from '../utils/dni';
 import { keyboardDismissModeFor } from '../utils/teclado';
 import { documentoBuscado, rotuloDocumento, sinConfirmacionVieja } from '../utils/sinDocumento';
+import { statusTones } from '../theme/statusBadges';
 import { fontSizes, radii } from '../theme';
 
 // Solo informa al padre: un error de su callback no corta la pantalla.
@@ -37,8 +40,10 @@ const TEXTO_CODIGO_NO_ENCONTRADO = 'No encontramos ese código. Revisalo o carg�
 
 // Ingresar a una persona en una cama (§18): 1) persona (buscar por DNI o dar de alta), 2) formulario de ingreso
 // si el tipo lo tiene (mismo renderizador que las inspecciones), 3) confirmar. Solo con conexión, sin cola, y no
-// se manda dos veces. Props: `{ dispositivoId, edificioId, plaza, sector?, onListo(mapa), onCancelar() }`.
-export default function PlazasIngresoScreen({ dispositivoId, plaza = null, sector = null, onListo, onCancelar, onEnviando, onCambios }) {
+// se manda dos veces. Props: `{ dispositivoId, edificioId, plaza, sector?, modoInicial?, mapa?, onListo(mapa), onCancelar() }`.
+// `modoInicial='ingresar_familiar'`: se abrió con «Es de la misma familia» desde una cama bloqueada por su pieza. Ahí,
+// si `mapa.puede.vincular`, al confirmar se puede cargar además de quién es familiar (opcional).
+export default function PlazasIngresoScreen({ dispositivoId, plaza = null, sector = null, modoInicial = null, mapa = null, onListo, onCancelar, onEnviando, onCambios }) {
   const { theme, typography } = useTheme();
   const { showToast, showAlert } = useToast();
   const [paso, setPaso] = useState('persona');
@@ -56,6 +61,8 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   const [intentadoForm, setIntentadoForm] = useState(false);
   const [erroresServidor, setErroresServidor] = useState({});
   const [clavesServidor, setClavesServidor] = useState({});
+  const [vinculo, setVinculo] = useState(VINCULO_VACIO);
+  const [intentadoVinculo, setIntentadoVinculo] = useState(false);
   const [aviso, setAviso] = useState('');
   const [enviando, setEnviando] = useState(false);
   // 429 de la búsqueda: el botón no manda hasta que pase el Retry-After, con cuenta regresiva.
@@ -82,6 +89,8 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
 
   const ocupado = enviando || buscando || cargandoFormulario;
   const codigo = plaza?.codigo ?? '';
+  const esFamiliar = modoInicial === 'ingresar_familiar';
+  const familiares = useMemo(() => (esFamiliar && mapa?.puede?.vincular === true ? candidatosAVinculo(mapa, plaza, { soloPieza: true }) : []), [esFamiliar, mapa, plaza]);
   const nombreSector = sector?.nombre || plaza?.sector?.nombre || '';
   const persona = resultado?.encontrada ? resultado.persona : null;
   const bloqueo = bloqueoDePersona(resultado);
@@ -112,6 +121,9 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
     }
     setDni(valor);
     setResultado(null);
+    // El vínculo era de la persona anterior.
+    setVinculo(VINCULO_VACIO);
+    setIntentadoVinculo(false);
     setErroresServidor({});
     setAviso('');
   };
@@ -216,20 +228,26 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
   // ---- Paso 3: confirmar ----
   const cuerpoDatos = () => ({
     plazaId: plaza?.id,
+    mismaFamilia: esFamiliar,
+    vinculo,
     ...(persona ? { ciudadanoId: persona.id } : { personaNueva: datosAlta }),
     formulario: formulario && diseno ? { version: formulario.version, respuestas: respuestasDeIngreso(diseno.campos, diseno.efectivas, diseno.grupos) } : null,
   });
 
   const tratarErrorDeEnvio = async (c) => {
     if (c.tipo === 'validacion' && c.plazaOcupada) {
-      // La cama se ocupó en el medio: se vuelve al mapa, que se pide de nuevo.
-      showAlert('Cama ocupada', 'Esa cama se acaba de ocupar. Se actualiza el mapa.', [{ text: 'Entendido', onPress: () => onListo?.(null) }]);
+      // La cama se ocupó en el medio: se vuelve al mapa, que se pide de nuevo. En una pieza puede que se haya ocupado
+      // otra cama y esta quede bloqueada: ahí el motivo es el que manda el servidor.
+      const enPieza = plaza?.pieza_id != null;
+      showAlert(enPieza ? 'Cama no disponible' : 'Cama ocupada',
+        enPieza ? `${c.errores.plaza_id[0]} Se actualiza el mapa.` : 'Esa cama se acaba de ocupar. Se actualiza el mapa.', [{ text: 'Entendido', onPress: () => onListo?.(null) }]);
     } else if (c.tipo === 'validacion') {
       const errores = c.errores || {};
       setErroresServidor(errores);
       setClavesServidor(c.claves || {});
       const enCampo = Object.keys(c.claves || {}).length > 0 || (esAlta && CAMPOS_ALTA.some((campo) => errores[campo]));
-      setAviso(enCampo ? '' : c.mensaje);
+      const enVinculo = familiares.length > 0 && Boolean(errores.familiar_estadia_id || errores.tipo_vinculo);
+      setAviso(enCampo || enVinculo ? '' : c.mensaje);
       if (esAlta && CAMPOS_ALTA.some((campo) => errores[campo])) setPaso('persona');
       else if (Object.keys(c.claves || {}).length) setPaso('formulario');
     } else if (c.tipo === 'formulario_cambio') {
@@ -271,6 +289,8 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
 
   const pedirConfirmacion = () => {
     if (enviandoRef.current || ocupado) return;
+    setIntentadoVinculo(true);
+    if (Object.keys(validarVinculo(vinculo, { opcional: true })).length) return;
     const nombre = persona?.nombre_completo || `${alta.nombre} ${alta.apellido}`.trim() || 'la persona';
     showAlert('Ingresar persona', `Se ingresa a ${nombre} en la cama ${codigo}${nombreSector ? ` (${nombreSector})` : ''}.`, [
       { text: 'Revisar', style: 'cancel' },
@@ -467,6 +487,16 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
         <Text style={etiqueta}>Cama</Text>
         <Text style={ayuda}>{`${codigo}${nombreSector ? ` · ${nombreSector}` : ''}`}</Text>
       </View>
+      {familiares.length ? (
+        <View style={tarjeta}>
+          <Text accessibilityRole="header" style={titulo}>Vínculo familiar (opcional)</Text>
+          <VinculoCampos opcional persona={nombreResumen} candidatos={familiares} valor={vinculo} deshabilitado={ocupado}
+            onCambiar={(nuevo) => { setVinculo(nuevo); setErroresServidor((prev) => ({ ...prev, familiar_estadia_id: null, tipo_vinculo: null })); }}
+            errores={{ ...(intentadoVinculo ? validarVinculo(vinculo, { opcional: true }) : {}),
+              ...Object.fromEntries(['familiar_estadia_id', 'tipo_vinculo'].filter((c) => erroresServidor[c]).map((c) => [c, erroresServidor[c]])) }} />
+          <Text style={ayuda}>Podés dejarlo para después.</Text>
+        </View>
+      ) : null}
       <CustomButton title="Ingresar persona" size="L" iconLeft="log-in-outline" loading={enviando} disabled={ocupado} onPress={pedirConfirmacion} />
     </>
   );
@@ -478,6 +508,11 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
         <Text accessibilityRole="header" style={titulo}>Ingresar persona</Text>
         <Text style={ayuda}>{`Cama ${codigo}${nombreSector ? ` · ${nombreSector}` : ''}`}</Text>
       </View>
+      {esFamiliar ? (
+        <View style={[styles.familia, { backgroundColor: statusTones.info.bg, borderColor: statusTones.info.bd }]}>
+          <Text style={[styles.familiaTexto, { color: statusTones.info.tx, fontFamily: typography.semibold }]}>Vas a ingresar a alguien de la familia que ya está en la pieza.</Text>
+        </View>
+      ) : null}
       {aviso ? <Text accessibilityRole="alert" style={[styles.error, { color: theme.colors.danger, fontFamily: typography.semibold }]}>{aviso}</Text> : null}
       {cargandoFormulario ? <ActivityIndicator color={theme.colors.primary} accessibilityLabel="Cargando el formulario de ingreso" /> : null}
       {paso === 'persona' ? vistaPersona : paso === 'formulario' ? vistaFormulario : vistaConfirmar}
@@ -493,6 +528,8 @@ export default function PlazasIngresoScreen({ dispositivoId, plaza = null, secto
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 40, gap: 12 },
   card: { borderWidth: 1, borderRadius: radii.xl, padding: 14, gap: 8 },
+  familia: { borderWidth: 1, borderRadius: radii.lg, padding: 12 },
+  familiaTexto: { fontSize: fontSizes.sm },
   campo: { gap: 6 },
   titulo: { fontSize: fontSizes.base },
   etiqueta: { fontSize: fontSizes.sm },

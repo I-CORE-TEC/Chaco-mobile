@@ -398,3 +398,76 @@ test('Mapa: el buscador filtra las camas en el teléfono (sin pedir nada) y ocul
     assert.equal(pedidos.length, 1, 'el filtro es local');
   } finally { await v.cierra(); }
 });
+
+// ---- Sectores en piezas ----
+
+const MAPA_PIEZAS = {...MAPA,
+  resumen: {total: 4, libres: 1, ocupadas: 1, reservadas: 2, prestadas: 0, fuera_servicio: 0, bloqueadas: 2},
+  sectores: [{id: 1, nombre: 'Familias', resumen: {total: 4, ocupadas: 1},
+    piezas: [{id: 7, numero: 1, compartida: false}, {id: 8, numero: 2, compartida: true}],
+    plazas: [
+      {id: 10, codigo: '1-01', pieza_id: 7, estado: 'ocupada', persona: {nombre: 'Sosa, Elena', dni: null}, acciones: ['egresar']},
+      {id: 11, codigo: '1-02', pieza_id: 7, estado: 'reservada', bloqueada: true, ingreso_familiar: true, persona: null, acciones: ['fuera_servicio']},
+      {id: 12, codigo: '1-03', pieza_id: 7, estado: 'reservada', bloqueada: true, ingreso_familiar: false, persona: null, acciones: []},
+      {id: 13, codigo: '2-01', pieza_id: 8, estado: 'disponible', persona: null, acciones: ['ingresar']},
+    ]}],
+};
+const montarPiezas = async (mapa = MAPA_PIEZAS) => {
+  const {r, pantalla} = await preparar();
+  r.setFetch(async () => response(200, mapa));
+  const llamadas = [];
+  const v = await montar(pantalla('PlazasMapaScreen'), {dispositivoId: 3, edificioId: 9, mapa: r.load('./plazasApi').normalizarMapa(mapa),
+    onMapaActualizado() {}, abrirAccion: (accion, datos) => llamadas.push([accion, datos.plaza.codigo])});
+  return {v, llamadas};
+};
+
+test('Mapa en piezas: un bloque por pieza, las bloqueadas con candado y su contador aparte del de reservadas', async () => {
+  const {v} = await montarPiezas();
+  try {
+    const t = v.textos();
+    assert.ok(t.includes('Pieza 1 · 3 camas · No se comparte') && t.includes('Pieza 2 · 1 cama · Se comparte'));
+    assert.equal(t.filter(x => x === 'Bloqueada').length, 2);
+    assert.equal(v.tree.root.findAll(n => n.type === 'Ionicons' && n.props.name === 'lock-closed').length, 2);
+    const chips = v.tree.root.findAll(n => n.type === 'View' && n.props.accessible).map(n => n.props.accessibilityLabel);
+    assert.deepEqual(chips, ['1 libre', '1 ocupada', '0 reservadas', '2 bloqueadas']);
+    await escribirBuscador(v, 'Buscar camas', 'sosa');
+    assert.ok(v.textos().includes('Pieza 1 · 3 camas · No se comparte'));
+    assert.ok(!v.textos().some(x => x.startsWith('Pieza 2')), 'la pieza sin resultados se oculta');
+  } finally { await v.cierra(); }
+});
+
+test('Mapa en piezas: la hoja de una bloqueada dice el motivo y ofrece «Es de la misma familia» solo a quien puede', async () => {
+  const {v, llamadas} = await montarPiezas();
+  try {
+    await v.toca('Cama 1-02, bloqueada');
+    assert.ok(v.textos().includes('La pieza no se comparte y la está usando otra familia.'));
+    assert.ok(!v.textos().includes('Reservada'));
+    assert.deepEqual(v.botones().filter(b => b.type === 'CustomButton').map(b => b.props.title), ['Es de la misma familia', 'Sacar de servicio']);
+    await v.toca('Es de la misma familia');
+    assert.deepEqual(llamadas, [['ingresar_familiar', '1-02']]);
+    await v.toca('Cerrar');
+    await v.toca('Cama 1-03, bloqueada');
+    assert.ok(!v.botones().some(b => b.type === 'CustomButton'));
+  } finally { await v.cierra(); }
+});
+
+test('Edificios: las bloqueadas se muestran aparte de las reservadas', async () => {
+  const {r, pantalla} = await preparar();
+  r.setFetch(async () => response(200, [{...EDIFICIO_A, resumen: {total: 9, libres: 2, ocupadas: 2, reservadas: 5, bloqueadas: 4}}, EDIFICIO_B]));
+  const v = await montar(pantalla('PlazasEdificiosScreen'), {});
+  try {
+    assert.ok(v.textos().includes('1 reservada') && v.textos().includes('4 bloqueadas'));
+  } finally { await v.cierra(); }
+});
+
+test('Mapa: con más de cuatro contadores van tres por fila, para que «Bloqueadas» no se corte', async () => {
+  const resumen = {total: 9, libres: 2, ocupadas: 2, reservadas: 3, bloqueadas: 2, fuera_servicio: 1};
+  for (const [datos, porFila] of [[resumen, true], [{...resumen, fuera_servicio: 0}, false]]) {
+    const {v} = await montarPiezas({...MAPA_PIEZAS, resumen: datos});
+    try {
+      const chips = v.tree.root.findAll(n => n.type === 'View' && n.props.accessible);
+      assert.equal(chips.length, porFila ? 5 : 4);
+      for (const chip of chips) assert.equal(Object.assign({}, ...[chip.props.style].flat(Infinity).filter(Boolean)).flexBasis, porFila ? '30%' : undefined);
+    } finally { await v.cierra(); }
+  }
+});
