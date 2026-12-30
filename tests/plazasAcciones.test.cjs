@@ -836,3 +836,9 @@ test('Hoja: modoInicial abre en la acción tocada solo si la cama la permite', a
     assert.ok(fuera.input('Motivo para sacar de servicio'), 'abre directo en el formulario de sacar de servicio');
   } finally { await fuera.close(); }
 });
+
+test('la hoja de una cama bloqueada por su pieza dice «Bloqueada», no «Reservada»', async () => {
+  const hoja = await montarHoja({...LIBRE, estado: 'reservada', bloqueada: true, acciones: ['fuera_servicio']});
+  const texto = JSON.stringify(hoja.tree.toJSON());
+  assert.ok(texto.includes('Bloqueada') && !texto.includes('Reservada'));
+});

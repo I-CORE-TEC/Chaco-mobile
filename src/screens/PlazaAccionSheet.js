@@ -154,7 +154,7 @@ export default function PlazaAccionSheet({ plaza = null, modoInicial = null, onL
       keyboardShouldPersistTaps="handled" keyboardDismissMode={keyboardDismissModeFor('on-drag')}>
       <View style={tarjeta}>
         <Text accessibilityRole="header" style={[styles.titulo, { color: theme.colors.text, fontFamily: typography.bold }]}>{`Cama ${plaza?.codigo ?? ''}`.trim()}</Text>
-        <Text style={ayuda}>{ESTADOS[plaza?.estado] || plaza?.estado || ''}</Text>
+        <Text style={ayuda}>{plaza?.bloqueada ? 'Bloqueada' : ESTADOS[plaza?.estado] || plaza?.estado || ''}</Text>
         {persona?.nombre ? <Text style={etiqueta}>{persona.nombre}</Text> : null}
       </View>
 

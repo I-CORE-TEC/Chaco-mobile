@@ -26,6 +26,7 @@ import PlazasEstadiasScreen from '../screens/PlazasEstadiasScreen';
 import PlazasEgresoScreen from '../screens/PlazasEgresoScreen';
 import PlazasCambioCamaScreen from '../screens/PlazasCambioCamaScreen';
 import PlazasIngresoScreen from '../screens/PlazasIngresoScreen';
+import PlazasVinculoScreen from '../screens/PlazasVinculoScreen';
 import PlazaAccionSheet from '../screens/PlazaAccionSheet';
 import StockEdificiosScreen from '../screens/StockEdificiosScreen';
 import StockSaldoScreen from '../screens/StockSaldoScreen';
@@ -81,7 +82,7 @@ const ACCIONES_STOCK = {
   traspasar: { Pantalla: StockTraspasoScreen, titulo: 'Traspasar' },
   ajustar: { Pantalla: StockAjusteScreen, titulo: 'Ajustar saldo' },
 };
-const TITULOS_ACCION_PLAZAS = { egreso: 'Registrar egreso', cambio: 'Cambiar de cama', ingreso: 'Ingresar persona' };
+const TITULOS_ACCION_PLAZAS = { egreso: 'Registrar egreso', cambio: 'Cambiar de cama', ingreso: 'Ingresar persona', vinculo: 'Vínculo familiar' };
 const TITULOS_CIERRE = { alojar: 'Familia alojada', diferencia: 'Cerrar con diferencia', cancelar: 'Cancelar ingreso' };
 // Las vistas que se vuelven a pedir con el botón de sincronizar del Banner.
 const VISTAS_RECARGABLES = ['inicio', 'kits_dispositivos', 'kits_entregas', 'llegadas_dispositivos', 'llegadas_integrantes', 'llegadas_ficha',
@@ -364,7 +365,7 @@ export default function EmergenciaApp({ onCambiarModulo }) {
   // `edificio` = { dispositivoId, edificioId, nombre } del edificio elegido; `mapa` es el último mapa traído y lo
   // comparten el mapa y las estadías (solapa «Estadías · N», filtro por sector).
   // Acciones: `abrirAccion(accion, { plaza | estadia, dispositivoId, edificioId })` abre una vista `plazas_accion`
-  // (`pantalla.accion = { tipo: egreso | cambio | hoja, plaza, estadia, origen }`): `egresar` el egreso, `reubicar`
+  // (`pantalla.accion = { tipo: egreso | cambio | ingreso | vinculo | hoja, plaza, estadia, origen }`): `egresar` el egreso, `reubicar`
   // el cambio de cama y las demás la hoja de la cama. Al terminar, `onListo(mapa)` repinta (si el mapa es de este
   // edificio), sube `recarga` y vuelve a la vista de origen; `onCancelar` solo vuelve.
   // Con UN solo edificio se entra directo al mapa (`unico`), y Atrás desde ese mapa va al inicio.
@@ -392,7 +393,7 @@ export default function EmergenciaApp({ onCambiarModulo }) {
     verEdificiosPlazas({ sinEntrarDirecto: true });
   };
   const abrirAccionPlazas = (accion, { plaza = null, estadia = null, sector = null } = {}) => {
-    const tipo = accion === 'egresar' ? 'egreso' : accion === 'reubicar' ? 'cambio' : accion === 'ingresar' ? 'ingreso' : 'hoja';
+    const tipo = accion === 'egresar' ? 'egreso' : accion === 'reubicar' ? 'cambio' : accion === 'vincular' ? 'vinculo' : ['ingresar', 'ingresar_familiar'].includes(accion) ? 'ingreso' : 'hoja';
     // Una sola apertura: un segundo toque (o la acción de otra vista) no pisa la que ya está abierta.
     setPantalla((actual) => {
       if (actual.vista === 'plazas_accion') return actual;
@@ -740,10 +741,11 @@ export default function EmergenciaApp({ onCambiarModulo }) {
         ) : null}
         {pestana === 'inicio' && vista === 'plazas_accion' ? (() => {
           const { tipo, plaza, estadia, sector, modo } = pantalla.accion || {};
-          const Pantalla = tipo === 'egreso' ? PlazasEgresoScreen : tipo === 'cambio' ? PlazasCambioCamaScreen : tipo === 'ingreso' ? PlazasIngresoScreen : PlazaAccionSheet;
+          const Pantalla = tipo === 'egreso' ? PlazasEgresoScreen : tipo === 'cambio' ? PlazasCambioCamaScreen : tipo === 'ingreso' ? PlazasIngresoScreen
+            : tipo === 'vinculo' ? PlazasVinculoScreen : PlazaAccionSheet;
           return (
             <Pantalla key={`accion-${tipo}-${plaza?.id ?? estadia?.id}`}
-              dispositivoId={pantalla.edificio?.dispositivoId} edificioId={pantalla.edificio?.edificioId} plaza={plaza} estadia={estadia} sector={sector} modoInicial={modo}
+              dispositivoId={pantalla.edificio?.dispositivoId} edificioId={pantalla.edificio?.edificioId} plaza={plaza} estadia={estadia} sector={sector} modoInicial={modo} mapa={plazasMapa}
               onListo={terminarAccionPlazas} onCancelar={volverDeAccionPlazas}
               onEnviando={setEnviando} onCambios={marcarCambios('plazas_accion')} />
           );

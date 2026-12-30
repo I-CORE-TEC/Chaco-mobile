@@ -101,6 +101,7 @@ async function entorno(rutas) {
     '../context/ThemeContext': {useTheme: () => ({theme, typography})},
     '../context/ToastContext': {useToast: () => ({showToast: value => toasts.push(value), showAlert: (...args) => alerts.push(args)})},
     '../theme': loadPure('src/theme/tokens.js'),
+    '../theme/statusBadges': loadPure('src/theme/statusBadges.js'),
     '../components/CustomButton': {__esModule: true, default: 'CustomButton'},
     '../components/FormInput': {__esModule: true, default: native.TextInput},
     '../components/CameraModal': {__esModule: true, default: 'CameraModal'},
@@ -115,7 +116,9 @@ async function entorno(rutas) {
     '../services/plazasIngresoApi': servicio,
     '../services/definicionFormulario': runtime.load('./definicionFormulario'),
     '../utils/sinDocumento': runtime.load('../utils/sinDocumento'),
+    '../services/plazasVinculoApi': runtime.load('./plazasVinculoApi'),
   };
+  mocks['../components/VinculoCampos'] = {__esModule: true, default: loadScreen('src/components/VinculoCampos.js', {...mocks, './FormInput': mocks['../components/FormInput'], './CustomButton': mocks['../components/CustomButton']})};
   mocks['../components/SinDocumentoCampos'] = {__esModule: true, default: loadScreen('src/components/SinDocumentoCampos.js', {
     ...mocks, './InterruptorSiNo': {__esModule: true, default: 'InterruptorSiNo'}, './FormInput': {__esModule: true, default: native.TextInput},
     './formulario/CampoCatalogo': {__esModule: true, default: CampoStub},
@@ -752,5 +755,206 @@ test('No tiene documento: al apagar y prender no queda nada de la persona anteri
     assert.equal(ui.input('Nombre').props.value, '');
     await ui.escribir('Código de la persona', 'MF97BA-1');
     assert.ok(!ui.all('CustomButton').some(n => n.props.title === 'Continuar'), 'primero hay que buscar el código');
+  } finally { await ui.close(); }
+});
+
+// ---- Cama bloqueada por su pieza ----
+
+const AVISO_FAMILIA = 'Vas a ingresar a alguien de la familia que ya está en la pieza.';
+const ingresarRosa = async (ui) => {
+  await ui.escribir('DNI de la persona', '30111222');
+  await ui.pressButton('Buscar');
+  await ui.pressButton('Continuar');
+  assert.equal(ui.labels().includes(AVISO_FAMILIA), ui.familiar, 'el aviso sigue a la vista al confirmar');
+  await ui.pressButton('Ingresar persona');
+  await confirmar(ui.alerts, 'Ingresar persona');
+};
+
+test('Ingreso de un familiar: avisa que es de la familia de la pieza y manda misma_familia', async () => {
+  const ui = {...await montar({}, {modoInicial: 'ingresar_familiar', plaza: {...PLAZA, bloqueada: true, ingreso_familiar: true, pieza_id: 7}}), familiar: true};
+  try {
+    assert.ok(ui.labels().includes(AVISO_FAMILIA));
+    await ingresarRosa(ui);
+    assert.deepEqual(post(ui).body, {plaza_id: 41, ciudadano_id: 812, misma_familia: true});
+  } finally { await ui.close(); }
+});
+
+test('Ingreso en cualquier otra cama: ni aviso ni misma_familia', async () => {
+  const ui = {...await montar({}, {modoInicial: 'ingresar'}), familiar: false};
+  try {
+    await ingresarRosa(ui);
+    assert.ok(!('misma_familia' in post(ui).body));
+  } finally { await ui.close(); }
+});
+
+test('400 porque la pieza se ocupó en el medio: muestra el motivo del servidor y vuelve al mapa refrescado', async () => {
+  const motivo = 'La pieza 1 no se comparte y la está usando otra familia. Si es la misma familia, marcalo al ingresar o cargá el vínculo en el legajo.';
+  const ui = {...await montar({'POST /api/emergencia/dispositivos/7/ingresar/': () => response(400, {code: 'VALIDACION', detail: motivo, plaza_id: [motivo]})},
+    {modoInicial: 'ingresar', plaza: {...PLAZA, pieza_id: 7}}), familiar: false};
+  try {
+    await ingresarRosa(ui);
+    const alerta = ui.alerts[ui.alerts.length - 1];
+    assert.equal(alerta[0], 'Cama no disponible');
+    assert.ok(alerta[1].startsWith(motivo));
+    await renderer.act(async () => { await alerta[2][0].onPress(); });
+    assert.deepEqual(ui.listos, [null]);
+  } finally { await ui.close(); }
+});
+
+// ---- Vínculo familiar (opcional) al ingresar, y después desde la cama ----
+
+const ocupada = (id, codigo, pieza, nombre) => ({id, codigo, pieza_id: pieza, estado: 'ocupada', estadia_id: 900 + id, persona: {nombre, dni: '1'}, puede_vincular: true});
+const BLOQUEADA = {...PLAZA, bloqueada: true, ingreso_familiar: true, pieza_id: 7};
+const MAPA_VINCULO = {...MAPA, puede: {vincular: true}, sectores: [{id: 5, nombre: 'Familias', plazas: [
+  ocupada(1, '1-01', 7, 'Sosa, Elena'), ocupada(2, '1-02', 7, 'Sosa, Tomás'), BLOQUEADA, ocupada(3, '2-01', 8, 'Paz, Marta')]}]};
+const PARENTESCOS = [{valor: 'HIJO', titulo: 'Hijo/a'}, {valor: 'PAREJA', titulo: 'Pareja'}];
+const conParentescos = (extra = {}) => ({'GET /api/emergencia/parentescos/': () => response(200, PARENTESCOS), ...extra});
+const montarFamiliar = async (extra = conParentescos(), mapa = MAPA_VINCULO) => {
+  const ui = await montar(extra, {modoInicial: 'ingresar_familiar', plaza: BLOQUEADA, mapa});
+  await ui.escribir('DNI de la persona', '30111222');
+  await ui.pressButton('Buscar');
+  await ui.pressButton('Continuar');
+  return ui;
+};
+const mandar = async (ui) => {
+  await ui.pressButton('Ingresar persona');
+  await confirmar(ui.alerts, 'Ingresar persona');
+};
+
+test('Vínculo al ingresar: ofrece solo a quienes están en esa pieza y manda vinculo', async () => {
+  const ui = await montarFamiliar();
+  try {
+    assert.ok(ui.labels().includes('Vínculo familiar (opcional)'));
+    const personas = ui.all('Pressable').map(n => n.props.accessibilityLabel).filter(l => /^Familiar: /.test(l || ''));
+    assert.deepEqual(personas, ['Familiar: Elena Sosa, cama 1-01', 'Familiar: Tomás Sosa, cama 1-02']);
+    await ui.press('Familiar: Elena Sosa, cama 1-01');
+    await ui.press('Parentesco: Hijo/a');
+    await mandar(ui);
+    assert.deepEqual(post(ui).body, {plaza_id: 41, ciudadano_id: 812, misma_familia: true, vinculo: {familiar_estadia_id: 901, tipo_vinculo: 'HIJO'}});
+  } finally { await ui.close(); }
+});
+
+test('Vínculo al ingresar: es opcional; sin elegir a nadie, o al desmarcarlo, no se manda', async () => {
+  const ui = await montarFamiliar();
+  try {
+    await ui.press('Familiar: Elena Sosa, cama 1-01');
+    await ui.press('Familiar: Elena Sosa, cama 1-01');
+    await mandar(ui);
+    assert.deepEqual(post(ui).body, {plaza_id: 41, ciudadano_id: 812, misma_familia: true});
+  } finally { await ui.close(); }
+});
+
+test('Vínculo al ingresar: con familiar y sin parentesco no manda y lo pide', async () => {
+  const ui = await montarFamiliar();
+  try {
+    await ui.press('Familiar: Elena Sosa, cama 1-01');
+    await ui.pressButton('Ingresar persona');
+    assert.equal(ui.alerts.length, 0);
+    assert.ok(ui.labels().includes('Elegí el parentesco.'));
+  } finally { await ui.close(); }
+});
+
+test('Vínculo al ingresar: sin puede.vincular no se muestra ni se piden parentescos', async () => {
+  const ui = await montarFamiliar(conParentescos(), {...MAPA_VINCULO, puede: {}});
+  try {
+    assert.ok(!ui.labels().includes('Vínculo familiar (opcional)'));
+    assert.ok(!ui.calls.some(c => c.url.includes('parentescos')));
+    await mandar(ui);
+    assert.ok(!('vinculo' in post(ui).body));
+  } finally { await ui.close(); }
+});
+
+test('Vínculo al ingresar: si no cargan los parentescos avisa, deja reintentar y el ingreso sigue', async () => {
+  let falla = true;
+  const ui = await montarFamiliar(conParentescos({'GET /api/emergencia/parentescos/': () => (falla ? response(500, {}) : response(200, PARENTESCOS))}));
+  try {
+    assert.ok(ui.labels().includes('No se pudo cargar la lista de parentescos. Podés ingresar igual y cargar el vínculo después.'));
+    falla = false;
+    await ui.pressButton('Reintentar');
+    assert.ok(ui.all('Pressable').some(n => /^Familiar: /.test(n.props.accessibilityLabel || '')));
+    await mandar(ui);
+    assert.equal(ui.listos.length, 1);
+  } finally { await ui.close(); }
+});
+
+test('Vínculo al ingresar: el 400 del vínculo se ve en su campo y no saca de la pantalla', async () => {
+  const motivo = 'Esa persona ya no está alojada acá.';
+  const ui = await montarFamiliar(conParentescos({'POST /api/emergencia/dispositivos/7/ingresar/': () => response(400, {code: 'VALIDACION', detail: motivo, familiar_estadia_id: [motivo]})}));
+  try {
+    await ui.press('Familiar: Elena Sosa, cama 1-01');
+    await ui.press('Parentesco: Hijo/a');
+    await mandar(ui);
+    assert.equal(ui.labels().filter(l => l === motivo).length, 1);
+    assert.equal(ui.listos.length, 0);
+    assert.ok(ui.button('Ingresar persona'));
+  } finally { await ui.close(); }
+});
+
+async function montarVinculo(extra = conParentescos(), mapa = MAPA_VINCULO) {
+  const env = await entorno(rutas(extra));
+  const listos = [];
+  const cancelados = [];
+  const Screen = loadScreen('src/screens/PlazasVinculoScreen.js', env.mocks);
+  const ui = await render(Screen, {dispositivoId: 7, edificioId: 3, plaza: mapa.sectores[0].plazas[0], sector: SECTOR, mapa,
+    onListo: m => listos.push(plano(m)), onCancelar: () => cancelados.push(1)});
+  return {...env, ...ui, listos, cancelados};
+}
+const RUTA_VINCULOS = 'POST /api/emergencia/estadias/901/vinculos/';
+
+test('Vínculo después: ofrece a los demás del edificio, primero los de su pieza, confirma y manda', async () => {
+  const ui = await montarVinculo(conParentescos({[RUTA_VINCULOS]: () => response(201, {ok: true, mapa: MAPA})}));
+  try {
+    const personas = ui.all('Pressable').map(n => n.props.accessibilityLabel).filter(l => /^Familiar: /.test(l || ''));
+    assert.deepEqual(personas, ['Familiar: Tomás Sosa, cama 1-02', 'Familiar: Marta Paz, cama 2-01']);
+    await ui.pressButton('Guardar vínculo');
+    assert.ok(ui.labels().includes('Elegí de quién es familiar.'));
+    await ui.press('Familiar: Tomás Sosa, cama 1-02');
+    await ui.press('Parentesco: Pareja');
+    await ui.pressButton('Guardar vínculo');
+    assert.equal(ui.alerts[0][1], 'Elena Sosa queda como Pareja de Tomás Sosa. Para quitarlo hay que entrar a la web.');
+    await confirmar(ui.alerts, 'Guardar vínculo');
+    assert.deepEqual(post(ui).body, {familiar_estadia_id: 902, tipo_vinculo: 'PAREJA'});
+    assert.deepEqual(ui.listos, [MAPA]);
+  } finally { await ui.close(); }
+});
+
+test('Vínculo después: sin señal no manda; si ya eran familia lo dice en el campo', async () => {
+  const ya = 'Tomás ya figura como familiar.';
+  const ui = await montarVinculo(conParentescos({[RUTA_VINCULOS]: () => response(400, {code: 'VALIDACION', detail: ya, familiar_estadia_id: [ya]})}));
+  try {
+    await ui.press('Familiar: Tomás Sosa, cama 1-02');
+    await ui.press('Parentesco: Pareja');
+    await ui.pressButton('Guardar vínculo');
+    await confirmar(ui.alerts, 'Guardar vínculo');
+    assert.equal(ui.labels().filter(l => l === ya).length, 1);
+    ui.runtime.setOnline(false);
+    const antes = ui.calls.length;
+    await ui.pressButton('Guardar vínculo');
+    await confirmar(ui.alerts, 'Guardar vínculo');
+    assert.equal(ui.calls.length, antes);
+    assert.equal(ui.alerts[ui.alerts.length - 1][0], 'Sin conexión');
+  } finally { await ui.close(); }
+});
+
+test('Vínculo después: sin nadie más alojado lo dice y no ofrece guardar', async () => {
+  const ui = await montarVinculo(conParentescos(), {...MAPA_VINCULO, sectores: [{id: 5, nombre: 'Familias', plazas: [ocupada(1, '1-01', 7, 'Sosa, Elena')]}]});
+  try {
+    assert.ok(ui.labels().includes('No hay otra persona alojada en este edificio.'));
+    assert.ok(!ui.button('Guardar vínculo'));
+  } finally { await ui.close(); }
+});
+
+test('Vínculo: con muchas personas se listan ocho y el resto se busca por nombre o cama', async () => {
+  const muchas = Array.from({length: 30}, (_, i) => ocupada(i + 1, `C-${i + 1}`, null, `Pérez, Persona${i + 1}`));
+  const ui = await montarVinculo(conParentescos(), {...MAPA_VINCULO, sectores: [{id: 5, nombre: 'Aula', plazas: muchas}]});
+  const personas = () => ui.all('Pressable').map(n => n.props.accessibilityLabel).filter(l => /^Familiar: /.test(l || ''));
+  try {
+    assert.equal(personas().length, 8);
+    assert.ok(ui.labels().includes('Hay 21 más. Buscá por nombre, DNI o cama.'));
+    await ui.escribir('Buscar familiar', 'persona29');
+    assert.deepEqual(personas(), ['Familiar: Persona29 Pérez, cama C-29']);
+    await ui.press('Familiar: Persona29 Pérez, cama C-29');
+    await ui.escribir('Buscar familiar', 'persona3');
+    assert.ok(personas().includes('Familiar: Persona29 Pérez, cama C-29'), 'la elegida no se pierde de vista al buscar otra');
   } finally { await ui.close(); }
 });

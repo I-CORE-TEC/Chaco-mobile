@@ -5,8 +5,8 @@ import { useTheme } from '../context/ThemeContext';
 import CustomButton from '../components/CustomButton';
 import { BuscadorPlazas, ChipResumen, ConmutadorPlazas, ErrorPlazas } from '../components/PlazasUi';
 import {
-  accionesDePlaza, chipsDeResumen, clasificarError, detalleDeCama, estadoDePlaza, etiquetaDeCama, filtrarMapa, getMapa, normalizarBusqueda, textoDeCama,
-  textoResumenSector,
+  accionesDePlaza, bloquesDeSector, chipsDeResumen, clasificarError, detalleDeCama, estadoDeCama, etiquetaDeCama, filtrarMapa, getMapa, motivoDeBloqueada,
+  normalizarBusqueda, textoDeCama, textoResumenSector,
 } from '../services/plazasApi';
 import { statusTones } from '../theme/statusBadges';
 import { fontSizes, radii } from '../theme';
@@ -86,16 +86,30 @@ export default function PlazasMapaScreen({
   const abierta = buscarSeleccion();
 
   const celda = (plaza) => {
-    const estado = estadoDePlaza(plaza.estado);
+    const estado = estadoDeCama(plaza);
     const tono = statusTones[estado.tono];
     return (
       <Pressable key={String(plaza.id)} accessibilityRole="button" accessibilityLabel={etiquetaDeCama(plaza)}
         onPress={() => setSeleccion(plaza.id)}
         style={({ pressed }) => [styles.cama, { backgroundColor: tono.bg, borderColor: tono.bd }, pressed && styles.presionada]}>
-        <Text numberOfLines={1} style={[styles.camaCodigo, { color: tono.tx, fontFamily: typography.bold }]}>{plaza.codigo}</Text>
+        <View style={styles.camaTitulo}>
+          {plaza.bloqueada ? <Ionicons name="lock-closed" size={11} color={tono.tx} accessible={false} importantForAccessibility="no" /> : null}
+          <Text numberOfLines={1} style={[styles.camaCodigo, { color: tono.tx, fontFamily: typography.bold }]}>{plaza.codigo}</Text>
+        </View>
         <Text numberOfLines={1} style={[styles.camaTexto, { color: tono.tx, fontFamily: typography.semibold }]}>{textoDeCama(plaza)}</Text>
       </Pressable>
     );
+  };
+
+  const camasDelSector = (item) => {
+    const bloques = bloquesDeSector(item);
+    if (!bloques) return <View style={styles.grilla}>{item.plazas.map(celda)}</View>;
+    return bloques.map((bloque) => (
+      <View key={bloque.clave} style={[styles.pieza, { borderColor: theme.colors.border }]}>
+        <Text accessibilityRole="header" style={[styles.piezaTitulo, { color: theme.colors.text, fontFamily: typography.semibold }]}>{bloque.titulo}</Text>
+        <View style={styles.grilla}>{bloque.plazas.map(celda)}</View>
+      </View>
+    ));
   };
 
   const sector = (item) => (
@@ -104,7 +118,7 @@ export default function PlazasMapaScreen({
         <Text accessibilityRole="header" style={[styles.sectorNombre, { color: theme.colors.text, fontFamily: typography.bold }]}>{item.nombre}</Text>
         <Text style={[styles.sectorResumen, { color: theme.colors.textMuted, fontFamily: typography.semibold }]}>{textoResumenSector(item.resumen)}</Text>
       </View>
-      <View style={styles.grilla}>{item.plazas.map(celda)}</View>
+      {camasDelSector(item)}
       {!item.plazas.length ? (
         <Text style={[styles.sectorResumen, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>Este sector no tiene camas.</Text>
       ) : null}
@@ -114,7 +128,8 @@ export default function PlazasMapaScreen({
   const hoja = () => {
     if (!abierta) return null;
     const { plaza, sector: delSector } = abierta;
-    const estado = estadoDePlaza(plaza.estado);
+    const estado = estadoDeCama(plaza);
+    const motivo = motivoDeBloqueada(plaza);
     const tono = statusTones[estado.tono];
     const filas = detalleDeCama(plaza, delSector);
     const acciones = typeof abrirAccion === 'function' ? accionesDePlaza(plaza) : [];
@@ -140,11 +155,12 @@ export default function PlazasMapaScreen({
               <Text style={[styles.filaValor, { color: theme.colors.text, fontFamily: typography.medium }]}>{fila.valor}</Text>
             </View>
           ))}
+          {motivo ? <Text style={[styles.motivo, { color: theme.colors.text, fontFamily: typography.medium }]}>{motivo}</Text> : null}
           {acciones.map(({ accion, titulo }) => {
             const bloqueada = accion === 'fuera_servicio' && !!bloqueo;
             return (
               <React.Fragment key={accion}>
-                <CustomButton title={titulo} variant={accion === 'egresar' || accion === 'ingresar' ? 'primary' : 'secondary'} disabled={bloqueada}
+                <CustomButton title={titulo} variant={['egresar', 'ingresar', 'ingresar_familiar'].includes(accion) ? 'primary' : 'secondary'} disabled={bloqueada}
                   onPress={() => abrirAccion(accion, { plaza, sector: delSector, dispositivoId, edificioId })} />
                 {bloqueada ? <Text style={[styles.bloqueoTexto, { color: theme.colors.textSoft, fontFamily: typography.medium }]}>{bloqueo}</Text> : null}
               </React.Fragment>
@@ -166,7 +182,7 @@ export default function PlazasMapaScreen({
         {mapa ? (
           <ConmutadorPlazas activo="camas" textoEstadias={`Estadías · ${mapa.resumen.ocupadas}`} onEstadias={onVerEstadias} />
         ) : null}
-        {chips.length ? <View style={styles.resumen}>{chips.map((chip) => <ChipResumen key={chip.clave} chip={chip} />)}</View> : null}
+        {chips.length ? <View style={styles.resumen}>{chips.map((chip) => <ChipResumen key={chip.clave} chip={chip} tresPorFila={chips.length > 4} />)}</View> : null}
         {refrescando && Platform.OS === 'web' ? <ActivityIndicator color={theme.colors.primary} accessibilityLabel="Actualizando el mapa" /> : null}
         {cargando && !mapa ? <ActivityIndicator size="large" color={theme.colors.primary} accessibilityLabel="Cargando el mapa" /> : null}
         {error ? <ErrorPlazas mensaje={error.mensaje} tono={error.tipo === 'sin_red' ? 'warning' : 'danger'}
@@ -208,6 +224,9 @@ const styles = StyleSheet.create({
   // 4 por fila: (100% - 3 espacios de 6) / 4.
   cama: { flexGrow: 0, flexShrink: 0, flexBasis: `${100 / COLUMNAS - 2}%`, minHeight: 52, alignItems: 'center', justifyContent: 'center', gap: 1, padding: 4, borderWidth: 1, borderRadius: radii.lg },
   presionada: { opacity: 0.7, transform: [{ scale: 0.97 }] },
+  pieza: { borderTopWidth: 1, paddingTop: 10, gap: 8 },
+  piezaTitulo: { fontSize: fontSizes.sm },
+  camaTitulo: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: '100%' },
   camaCodigo: { fontSize: fontSizes.xs },
   camaTexto: { fontSize: fontSizes.xs, maxWidth: '100%' },
   pista: { fontSize: fontSizes.xs, textAlign: 'center' },
@@ -222,5 +241,6 @@ const styles = StyleSheet.create({
   filaDetalle: { flexDirection: 'row', gap: 12 },
   filaTitulo: { width: 90, fontSize: fontSizes.sm },
   filaValor: { flex: 1, fontSize: fontSizes.sm },
+  motivo: { fontSize: fontSizes.sm },
   bloqueoTexto: { flex: 1, fontSize: fontSizes.sm },
 });
